@@ -1,0 +1,94 @@
+# /gratitude check kit
+
+The measuring scripts from Audits A–F (`docs/gratitude-audit/`), kept for the rebuild in 07-synthesis.md §4. Each build step is checked with these before and after, at the same points.
+
+**Rules.** Own servers only: dev on **3006** (the `__gr*` hooks exist only in dev), production on **3005** (for timings). Ports 3000–3002 belong to other projects. Every script needs `--url`; none assumes a port. Output goes to `--out DIR`, or by default to `docs/gratitude-audit/runs/<date>-<label>/`, which git ignores (`--label` changes the folder name). Stop every server you start. Run one browser check at a time: they share the GPU.
+
+```bash
+pnpm dev -p 3006                                        # dev, for stills, scroll and lights
+BASE_PATH= pnpm build && BASE_PATH= pnpm start -p 3005  # production, for frame, parts, memory, load, interface
+```
+
+**Timings need mains power.** The timing checks (`frame/measure`, `parts/parts`, `load/load`, `load/strip`) refuse to run when the Mac is on battery or in Low Power Mode (read from `pmset -g batt` and `pmset -g`, where the setting is `lowpowermode` or `powermode`), because a throttled Mac gives numbers that compare with nothing. `--allow-battery` runs anyway, prints a warning and records it in the output JSON (`power`). Also let background work settle first: after plugging in, macOS's Photos analysis (`mediaanalysisd`) can load the machine for several minutes.
+
+Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) need `node --experimental-strip-types` on Node 22. Python scripts need numpy and Pillow; run them with `python3 -I`.
+
+`[dev]` needs the dev server; `[prod]` should be run on production; `[file]` works on a saved JSON or image.
+
+## Stills
+
+- `stills/shoot.mjs` `[dev]` — settled stills (the page's own `__grFrame`) at Audit A's 12 points, desktop 1440×900 @2 by default; `@crop=` and `@cam=` per shot. Steps **1a–1d** (pixel-identical), **4a**, **7**, **9**, **10**, and before/after for every visual step.
+  `node scripts/gratitude-check/stills/shoot.mjs --url http://localhost:3006/gratitude [--device "iPhone 15"] [--out DIR] [open:0.5 raise:0.8@crop=600,400,400,200 ...]`
+
+## Frame and size
+
+- `frame/measure.mjs` `[prod]` — average and p95 frame time, JS time, draw calls, triangles, points, pixel ratio at the 12 points; bytes by type and before the first scene frame; first scene frame. Steps **0**, **4b**, **5a**, **6a**, **16**, **20**.
+  `node scripts/gratitude-check/frame/measure.mjs --url http://localhost:3005/gratitude [--device "iPhone 15"] [--out DIR]`
+
+## Parts
+
+- `parts/parts.mjs` `[prod]` — GPU ms per part (terrain, sky, grass, post…) per point, by hiding each part's draws; quality held at 1. `--mode frame` for vsync frame times, `--scale 1|1.25|1.5|2` for the sharpness table (C §3). Uses `parts/inject.js` and the shader-token rules in `parts/rules.json`; if it warns about unmatched programs, add tokens for the new shaders to `rules.json`. Steps **1a–1d** (same draws and triangles), **4b**, **4c**, **7** (sky ms), **8** (hold cost), **14b**, **16**.
+  `node scripts/gratitude-check/parts/parts.mjs --url http://localhost:3005/gratitude [--mode gpu|frame] [--scale 2] [--points open:0.5,...] [--configs full,terrain,...] [--out DIR]`
+
+## Memory
+
+- `memory/memory.mjs` `[prod]` — every live texture, buffer and renderbuffer after visiting all 12 points; then three trips to Home and back, with heap, textures and WebGL contexts each time (the leak). Steps **3**, **6a**.
+  `node scripts/gratitude-check/memory/memory.mjs --url http://localhost:3005/gratitude [--out DIR]`
+
+## Load
+
+- `load/load.mjs --mode phone` `[prod]` — iPhone 15 on Fast 4G with 4× CPU, cold cache: a film of the load, first scene frame (s), MB, FCP, LCP, CLS, TBT, longest task, INP. `--mode vitals` adds an unthrottled desktop run first. Steps **5a**, **5b**, **6a**, **20**.
+  `node scripts/gratitude-check/load/load.mjs --url http://localhost:3005/gratitude --mode phone [--out DIR]`
+- `load/load.mjs --mode stalls` `[prod]` — every frame over 50 ms on a first walk through the chapters, with its shader compiles and texture uploads. Step **5a** (no frame over 50 ms on first entry).
+  `node scripts/gratitude-check/load/load.mjs --url http://localhost:3005/gratitude --mode stalls [--out DIR]`
+- `load/strip.mjs` `[prod]` — what the visitor sees while loading: a still every 0.5 s, LCP element, frame gaps after the first frame. Step **5b** (the loader's pass test, side by side with today's strip).
+  `node scripts/gratitude-check/load/strip.mjs --url http://localhost:3005/gratitude --device phone-portrait --net fast4g --cpu 4 [--consent 1] [--out DIR]`
+
+## Scroll
+
+- `scroll/pace.mjs` `[dev]` — scrolls the whole story with real wheel events and logs the camera every frame. `--mode wheel` (100 px every 100 ms), `pad`, or `step` (input-to-camera lag from rest). Steps **2a** (step), **8**, **10**, **13**, **14b**, **16**.
+  `node --experimental-strip-types scripts/gratitude-check/scroll/pace.mjs --url http://localhost:3006/gratitude --mode wheel|step [--out DIR]`
+- `scroll/analyse.mjs` `[file]` — from a pace run: degrees of view change per screen, dead and rushed stretches, kinks, run-on after input; for step runs, scroll and camera 10/50/90/99% times. Same steps as pace.
+  `node --experimental-strip-types scripts/gratitude-check/scroll/analyse.mjs DIR/pace-wheel.json`
+- `scroll/checks.mjs` `[dev]` — Audit B checks: flick, reverse, scrollbar, keyboard, link, refresh, resize, reduced, touch, webkit (camera jumps, where it rests, landing error, first frame after refresh). Steps **2a** (refresh, link), **2b** (resize), **2c** (flick, keyboard, link), **18** (reduced).
+  `node --experimental-strip-types scripts/gratitude-check/scroll/checks.mjs --url http://localhost:3006/gratitude [--only refresh,resize] [--out DIR]`
+
+## Lights
+
+- `lights/dump.mjs` `[dev]` — reads the crowd lights' attributes and uniforms off the page; the input for the three below. Steps **1d**, **9**, **12–14b**.
+  `node scripts/gratitude-check/lights/dump.mjs --url http://localhost:3006/gratitude [--device "iPhone 15"] [--out DIR]`
+- `lights/paths.mjs` `[file]` — every light's path as a function of scroll: stops and jumps at each hand-off, mandala forming by ring, coil direction. Its constants copy today's code; keep them in step until step 12 shares one path table. Steps **1d** (identical output), **12**, **13**, **14b**.
+  `node --experimental-strip-types scripts/gratitude-check/lights/paths.mjs DIR/lights-desktop.json`
+- `lights/build.mjs` `[file]` — the order the chorten is built in: placement time against height (rank correlation), where the first light lands. Step **14b** (correlation 1.00, crown last).
+  `node scripts/gratitude-check/lights/build.mjs DIR/lights-desktop.json`
+- `lights/dots.mjs` + `lights/dots.py` `[file]` — the chorten of light's dots: on the surface, inside, on the axis; density per unit of surface by height; side, slice and top pictures. Step **14a**.
+  `node --experimental-strip-types scripts/gratitude-check/lights/dots.mjs DIR/lights-desktop.json && python3 -I scripts/gratitude-check/lights/dots.py DIR/dots-desktop.json`
+- `lights/shoot.mjs` `[dev]` — PNG stills of the lights alone, quality held at 1, with `--dpr` to fake a sharpness level. Steps **4a**, **13**.
+  `node scripts/gratitude-check/lights/shoot.mjs --url http://localhost:3006/gratitude --dpr 1.25 [--device "iPhone 15"] [--out DIR] close:0.8@as=orb-held raise:0.1@as=orb-rise`
+- `lights/glow.py` `[file]` — on those stills: clipped-white area and glow radii of the orb. Steps **4a** (clipped < 5% of the disc, half-bright radius within ±5% across sharpness and phone), **13**.
+  `python3 -I scripts/gratitude-check/lights/glow.py DIR/glow.json DIR/orb-held-px125.png DIR/orb-held-phone.png`
+
+## Interface
+
+All `[prod]`. Sizes (`phone-portrait`, `phone-landscape`, `tablet`, `laptop`, `desktop`, `ultrawide`) are in `interface/lib.mjs`. Their selectors (`.gr-field`, `.gr-card`…) are today's; update them as stages 5 and 7 are rebuilt.
+
+- `interface/responsive.mjs` — six sizes: what is cut off, the cookie notice over the search, the card. Step **15**.
+  `node scripts/gratitude-check/interface/responsive.mjs --url http://localhost:3005/gratitude [--only laptop] [--out DIR]`
+- `interface/rotate.mjs` — turning a phone at the mandala and with a card open: place in the story before, during and after. Steps **2b**, **15**.
+  `node scripts/gratitude-check/interface/rotate.mjs --url http://localhost:3005/gratitude [--out DIR]`
+- `interface/a11y.mjs` — Tab from the top, focus rings, the accessibility tree (headings, landmarks), Esc, reduced motion and turning the chorten. Steps **11**, **15**, **17**, **18**.
+  `node scripts/gratitude-check/interface/a11y.mjs --url http://localhost:3005/gratitude [--out DIR]`
+- `interface/a11y-search.mjs` — the keyboard inside the search and the card. Step **15**.
+  `node scripts/gratitude-check/interface/a11y-search.mjs --url http://localhost:3005/gratitude [--device phone-portrait] [--out DIR]`
+- `interface/contrast.mjs` + `interface/contrast.py` — WCAG contrast of each text box against the pixels actually behind it. Steps **15**, **17**, **19**.
+  `node scripts/gratitude-check/interface/contrast.mjs --url http://localhost:3005/gratitude --out DIR && python3 -I scripts/gratitude-check/interface/contrast.py DIR`
+- `interface/robust.mjs` — Chromium, WebKit and Firefox; WebGL context loss and restore; no WebGL; deep links; a hidden tab. Steps **3** (`--only loss`), **18** (`--only nogl`).
+  `node scripts/gratitude-check/interface/robust.mjs --url http://localhost:3005/gratitude [--only browsers|loss|nogl|links|hidden] [--out DIR]`
+
+## Also here
+
+- `lib.mjs` — shared arguments, output folder, GPU flags, Audit A's 12 points.
+- `REFERENCE.md` — the key numbers from today's code, for comparison at each step. Full reference run: `docs/gratitude-audit/runs/reference/`.
+- `PHONE.md` — the real-phone sheet (steps 0 and 20).
+
+Not yet in the kit: step 9's check that every contributor's light sits in the same place on desktop and phone (Audit F's `f-links-lights`), to be written with step 9; and a pixel-diff helper for the river and hand-off checks (steps 6b, 10, 11, 14b, 15).
