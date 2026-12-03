@@ -17,8 +17,12 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
 
 ## Stills
 
-- `stills/shoot.mjs` `[dev]` — settled stills (the page's own `__grFrame`) at Audit A's 12 points, desktop 1440×900 @2 by default; `@crop=` and `@cam=` per shot. Steps **1a–1d** (pixel-identical), **4a**, **7**, **9**, **10**, and before/after for every visual step.
+- `stills/shoot.mjs` `[dev]` — settled stills (the page's own `__grFrame`) at Audit A's 12 points, desktop 1440×900 @2 by default; `@crop=` and `@cam=` per shot. Not repeatable pixel for pixel (see fixed.mjs below); for crops, set camera views and looking by eye.
   `node scripts/gratitude-check/stills/shoot.mjs --url http://localhost:3006/gratitude [--device "iPhone 15"] [--out DIR] [open:0.5 raise:0.8@crop=600,400,400,200 ...]`
+
+- `stills/fixed.mjs` `[dev]` — **the stills check for every build step**: the same 12 points, PNG, pixel for pixel the same on every run of the same code. Take a set before the change and after it, and compare by pixel difference; for a refactor (steps **1a–1d**, the three.js upgrade) expect 0 differing pixels. Compare only runs with the same points in the same order: the page's `time` adds up over every shot, so a still depends on the shots before it. Options as shoot.mjs, plus `--points`, `--wait` (ms for assets, default 12000) and `--settle`.
+  `node scripts/gratitude-check/stills/fixed.mjs --url http://localhost:3006/gratitude [--device "iPhone 15"] [--points open:0.5,raise:0.1] [--out DIR]`
+  Why not shoot.mjs: the page's `time` (grain, wind, sky, the mandala's turn) runs on the real clock while the page loads and settles, and the quality governor reacts to real frame times, so two shoot.mjs runs of unchanged code differ in about 80% of pixels. That also means the reference stills (taken with shoot.mjs) can never be matched exactly; use them by eye only. fixed.mjs pauses the page's clock with Playwright's fake clock and seeds `Math.random`, without touching page code.
 
 ## Frame and size
 

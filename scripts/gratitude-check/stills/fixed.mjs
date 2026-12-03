@@ -1,0 +1,66 @@
+// Deterministic stills of /gratitude: the same picture, pixel for pixel, every run.
+// Dev server only (drives window.__grFrame, as shoot.mjs does). Page code is untouched:
+//  - Playwright's fake clock is installed and paused before the page loads, so
+//    performance.now, requestAnimationFrame and timers never move on their own. The page's
+//    `time` (grain, wind, sky, the mandala's turn) is then exactly settle × 1/24 s per shot,
+//    and the quality governor never sees a frame time, so it never changes the sharpness.
+//  - Math.random is seeded (leaves, pollen, ripples).
+//  - PNG output, so nothing is lost to JPEG.
+// Assets still load on real time (fetch, workers, decoding) during --wait.
+//
+//   node scripts/gratitude-check/stills/fixed.mjs --url http://localhost:3006/gratitude [--device "iPhone 15"] [--points open:0.5,raise:0.1] [--out DIR]
+//
+// With no points, takes Audit A's 12. Points also work as plain arguments (open:0.5 raise:0.1).
+// Options: --width 1440 --height 900 --scale 2 (desktop 1440x900 @2, as Audit A),
+// --device (a Playwright device name, replaces width/height/scale), --settle 90 (frames
+// drawn at each point), --wait 12000 (ms for assets to load), --tag (file-name prefix;
+// default "desktop" or the device), --label (output folder label).
+// Compare two runs' folders with a pixel diff: identical code gives identical files, as long
+// as both runs take the same points in the same order. The page's `time` adds up over every
+// shot, so a still depends on the shots before it (raise:0.5 alone is not raise:0.5 fifth).
+import { chromium, devices } from "playwright";
+import { join } from "node:path";
+import { parseArgs, needUrl, outDir, pointList, GPU, slug } from "../lib.mjs";
+
+const { opts, rest } = parseArgs();
+const url = needUrl(opts);
+const tag = opts.tag ?? (opts.device ? slug(opts.device) : "desktop");
+const out = outDir(opts, "stills-fixed");
+const settle = Number(opts.settle ?? 90);
+const points = pointList(opts.points ?? rest.join(","));
+
+const browser = await chromium.launch({ args: GPU });
+const ctxOpts = opts.device
+  ? { ...devices[opts.device] }
+  : { viewport: { width: Number(opts.width ?? 1440), height: Number(opts.height ?? 900) }, deviceScaleFactor: Number(opts.scale ?? 2) };
+delete ctxOpts.defaultBrowserType;
+const context = await browser.newContext(ctxOpts);
+const page = await context.newPage();
+page.on("pageerror", (e) => console.error("page error:", e.message));
+await page.addInitScript(() => {
+  let s = 0x9e3779b9;
+  Math.random = () => {
+    s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+});
+await page.clock.install({ time: new Date("2026-11-01T03:00:00Z") });
+await page.clock.pauseAt(new Date("2026-11-01T03:00:01Z"));
+await page.goto(url);
+// (Polled on an interval: the default polls on requestAnimationFrame, which the paused clock holds.)
+await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
+await page.waitForTimeout(Number(opts.wait ?? 12000));
+
+for (const [chapter, p] of points) {
+  const y = await page.evaluate(([ch, at]) => {
+    const c = document.querySelector(`[data-ch="${ch}"]`);
+    return c.offsetTop + (c.offsetHeight - innerHeight) * at;
+  }, [chapter, p]);
+  await page.evaluate(([top, n]) => {
+    for (let i = 0; i < n; i++) window.__grFrame(top, 1 / 24);
+  }, [y, settle]);
+  const name = `${tag}-${chapter}-${p}.png`;
+  await page.screenshot({ path: join(out, name), type: "png" });
+  console.log(join(out, name));
+}
+await browser.close();
