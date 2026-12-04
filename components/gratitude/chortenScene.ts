@@ -28,23 +28,11 @@
  * frame() with the story's state.
  */
 import * as THREE from "three";
-import {
-  GLTFLoader,
-  type GLTF,
-} from "three/examples/jsm/loaders/GLTFLoader.js";
-import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   mergeGeometries,
   mergeVertices,
 } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
-import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { PROFILE, STUPA_ASPECT } from "./valley/chorten-profile";
 import { ATTRIBUTION, FEET, bedEdge, groundAt } from "./valley/site";
 import { stoneWest } from "./valley/river";
@@ -57,6 +45,11 @@ import { PLANT_VERT, PLANT_FRAG, BLADE_VERT, BLADE_FRAG, FLOWER_VERT, FLOWER_FRA
 import { CONTACT_VERT, CONTACT_FRAG, FOUND_VERT, FOUND_FRAG, BEAM_VERT, BEAM_FRAG } from "./shaders/sites";
 import { SKY_VERT, SKY_FRAG } from "./shaders/sky";
 import { FLECK_VERT, FLECK_FRAG, LIGHT_VERT, LIGHT_FRAG, FIG_VERT, FIG_FRAG, CROWD_VERT, CROWD_FRAG, SEATED_VERT, SEATED_FRAG } from "./shaders/crowd";
+import { loadValley, loadModels } from "./core/assets";
+import { createRenderer } from "./core/renderer";
+import { createPost } from "./core/post";
+import { createQuality } from "./core/quality";
+import { createResize } from "./core/resize";
 
 export { ATTRIBUTION };
 
@@ -112,60 +105,6 @@ const WALK = 1.5;
 const CHORTEN_H = HS * WALK;
 
 const NIGHT = 0x0d0408; // the page's maroon-night
-
-/* ── The camera's finish, drawn over the whole picture ──
-   The bloom (UnrealBloomPass) comes first; then this: the page's grade,
-   where uTint maps the picture onto maroon and gold by its brightness, so
-   the valley stays in the frame while the chorten stands complete; a
-   vignette; and a fine moving grain. */
-const GRADE = {
-  uniforms: {
-    tDiffuse: { value: null },
-    uTime: { value: 0 },
-    uTint: { value: 0 },
-    uExposure: { value: 1.35 },
-    uVibrance: { value: 1.3 },
-    uDeep: { value: new THREE.Color() },
-    uMaroon: { value: new THREE.Color() },
-    uGold: { value: new THREE.Color() },
-    uCream: { value: new THREE.Color() },
-  },
-  vertexShader: `varying vec2 vUv;
-void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform sampler2D tDiffuse;
-uniform float uTime, uTint, uExposure, uVibrance;
-uniform vec3 uDeep, uMaroon, uGold, uCream;
-varying vec2 vUv;
-float hash(vec2 p) {
-  vec3 q = fract(vec3(p.xyx) * 0.1031);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-void main() {
-  vec3 c = texture2D(tDiffuse, vUv).rgb;
-  float l = dot(c, vec3(0.299, 0.587, 0.114));
-  vec3 g = mix(uDeep, uMaroon, smoothstep(0.0, 0.32, l));
-  g = mix(g, uGold, smoothstep(0.22, 0.7, l));
-  g = mix(g, uCream, smoothstep(0.75, 1.2, l));
-  // The lamps and their beams, bright and near colourless, stay white.
-  float hi = max(c.r, max(c.g, c.b));
-  float sat = (hi - min(c.r, min(c.g, c.b))) / max(hi, 1e-4);
-  float white = smoothstep(0.18, 0.5, l) * (1.0 - smoothstep(0.12, 0.3, sat));
-  g = mix(g, vec3(l), white);
-  // The valley, brighter and its colours fuller, as 108.bt's is at every
-  // hour (the brief's maroon and gold, under uTint, as they are): lifted,
-  // the lights rolled off gently so nothing burns out.
-  vec3 v = c * uExposure;
-  v = v / (1.0 + 0.18 * max(v - 0.6, 0.0));
-  float lv = dot(v, vec3(0.299, 0.587, 0.114));
-  v = max(mix(vec3(lv), v, uVibrance), 0.0);
-  c = mix(v, g, uTint);
-  vec2 q = (vUv - 0.5) * vec2(1.0, 0.8);
-  c *= 1.0 - 0.2 * smoothstep(0.25, 0.8, length(q));
-  c += (hash(gl_FragCoord.xy + floor(uTime * 24.0) * vec2(37.0, 17.0)) - 0.5) * 0.03;
-  gl_FragColor = vec4(c, 1.0);
-}`,
-};
 
 /* The land's mesh made finer along the Mao Chhu's banks, so TERRAIN_VERT's
    cut (sinkAt) is a step and not a ramp ten metres wide: each of the mesh's
@@ -300,23 +239,7 @@ export async function createChortenScene(
   contributorCount: number,
   valleyUrl: string,
 ): Promise<ChortenScene> {
-  const dir = valleyUrl.replace(/valley\.glb$/, "textures/");
-  const loadImage = (url: string) =>
-    new Promise<HTMLImageElement>((resolve, reject) => {
-      const im = new Image();
-      im.onload = () => resolve(im);
-      im.onerror = reject;
-      im.src = url;
-    });
-  const figDraco = new DRACOLoader().setDecoderPath(
-    valleyUrl.replace(/valley\.glb$/, "draco/"),
-  );
-  const figLoader = new GLTFLoader().setDRACOLoader(figDraco);
-  // Where the trees and bushes grow (scripts/valley/bake_plants.py).
-  const plantsBinP = fetch(
-    valleyUrl.replace(/valley\.glb$/, "plants.bin"),
-  ).then((r) => r.arrayBuffer());
-  const [
+  const {
     gltf,
     figGltf,
     figFarGltf,
@@ -338,106 +261,12 @@ export async function createChortenScene(
     riverTex,
     bankTex,
     bankShadeTex,
-  ] = await Promise.all([
-    // (Draco-compressed: scripts/valley/README.md.)
-    figLoader.loadAsync(valleyUrl),
-    // The seated figure in full, for those near the camera, simplified, and
-    // simpler again for those further off (scripts/figure/build_figure_mpfb.py,
-    // decimate_figure.py; Draco-compressed).
-    figLoader.loadAsync(valleyUrl.replace(/valley\.glb$/, "figure.glb")),
-    figLoader.loadAsync(valleyUrl.replace(/valley\.glb$/, "figure-far.glb")),
-    figLoader.loadAsync(valleyUrl.replace(/valley\.glb$/, "figure-distant.glb")),
-    // The home page's mandala ("Why 108"), whose lines the lights trace in the sky.
-    loadImage(
-      valleyUrl.replace(/gratitude\/valley\.glb$/, "assets/Mandala.webp"),
-    ),
-    // 108.bt's ground detail (their models/ground_detail.jpg), for the ground close by.
-    new THREE.TextureLoader().loadAsync(`${dir}ground_detail.jpg`),
-    // The land's shade, baked in Blender (scripts/valley/bake_ground.py).
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "ground-shade.webp"),
-    ),
-    // The ground's materials (scripts/valley/pack_textures.py).
-    // (And the river's ripples, scripts/valley/bake_water.py.)
-    ...[
-      "grain-0",
-      "grain-1",
-      "meadow-damp-nor",
-      "dirt-rock-nor",
-      "moss-gravel-nor",
-      "gravel-colour",
-      "bank-grain",
-      "water-nor",
-    ].map((n) =>
-      new THREE.TextureLoader().loadAsync(
-        valleyUrl.replace(/valley\.glb$/, `ground/${n}.webp`),
-      ),
-    ),
-    // The trees and bushes: their cards, and where each grows.
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "plants-grain.webp"),
-    ),
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "plants-normal.webp"),
-    ),
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "plants-cover.webp"),
-    ),
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "river.webp"),
-    ),
-    // Its banks: the way in from the grass and to the water (scripts/valley/bake_bank.py).
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "bank.webp"),
-    ),
-    // Their shape and light, baked in Blender (scripts/valley/bake_bank_shade.py).
-    new THREE.TextureLoader().loadAsync(
-      valleyUrl.replace(/valley\.glb$/, "bank-shade.webp"),
-    ),
-  ]);
-  const plantsBin = await plantsBinP;
-  figDraco.dispose();
+    plantsBin,
+  } = await loadValley(valleyUrl);
 
-  const small = Math.min(window.innerWidth, window.innerHeight) < 700;
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: !small,
-    alpha: false,
-  });
-  // Sharpness as 108.bt has it: up to 1.75 on a desktop, 2 on a phone (1.5
-  // on a weak one), never past seven million pixels. QUALITY, below, takes a
-  // share of it on a device that cannot keep up, but never under 1.5 (1 on a
-  // weak phone): the page was drawn at 1.5 before QUALITY, and under it, at
-  // 108.bt's floor of the screen's own, ours went visibly soft (its bloom,
-  // lens and ground are finer-grained than theirs).
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const weak = (nav.deviceMemory ?? 8) <= 4 || (nav.hardwareConcurrency ?? 8) <= 4;
-  const sharpness = (q: number) => {
-    const dpr = window.devicePixelRatio || 1;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const phone = w < 768;
-    const top = Math.min(dpr, phone ? (weak ? 1.5 : 2) : 1.75) * q;
-    const floor = Math.min(dpr, phone && weak ? 1 : 1.5);
-    return Math.max(floor, Math.min(top, Math.sqrt(7e6 / Math.max(1, w * h))));
-  };
-  renderer.setPixelRatio(sharpness(1));
-  renderer.setClearColor(NIGHT, 1); // under the sky, only ever seen fading in
-  const pr = renderer.getPixelRatio();
+  const { small, renderer, sharpness, pr } = createRenderer(canvas, NIGHT);
 
-  // The chorten, 108.bt's: theirs for the one the lights make, and the same
-  // mesh made lighter for the row (scripts/chorten), in its textures. Its
-  // textures are KTX2, so these need the renderer.
-  const gratitudeDir = valleyUrl.replace(/valley\.glb$/, "");
-  const ktx2 = new KTX2Loader()
-    .setTranscoderPath(`${gratitudeDir}basis/`)
-    .detectSupport(renderer);
-  const draco = new DRACOLoader().setDecoderPath(`${gratitudeDir}draco/`);
-  const models = new GLTFLoader()
-    .setDRACOLoader(draco)
-    .setKTX2Loader(ktx2)
-    .setMeshoptDecoder(MeshoptDecoder);
-  const [
+  const {
     heroGltf,
     nearGltf,
     rowGltf,
@@ -445,28 +274,7 @@ export async function createChortenScene(
     spotGltf,
     plinthGltf,
     grassGltf,
-  ] = await Promise.all([
-    models.loadAsync(
-      `${gratitudeDir}${small ? "chorten-hero-mobile.glb" : "chorten-hero.glb"}`,
-    ),
-    models.loadAsync(`${gratitudeDir}chorten-hero-mobile.glb`),
-    models.loadAsync(
-      `${gratitudeDir}${small ? "chorten-row-mobile.glb" : "chorten-row.glb"}`,
-    ),
-    // 108.bt's ranges (their mountains.glb, baked colour), for the skyline.
-    models.loadAsync(
-      `${gratitudeDir}${small ? "mountains-mobile.glb" : "mountains.glb"}`,
-    ),
-    // The sites' ground floodlights (scripts/fixtures/build_spotlight.py).
-    models.loadAsync(`${gratitudeDir}spotlight.glb`),
-    models.loadAsync(`${gratitudeDir}plinth.glb`),
-    // 108.bt's grass clumps, for the dandelions in them.
-    models.loadAsync(
-      `${gratitudeDir}${small ? "grass-patches-mobile.glb" : "grass-patches.glb"}`,
-    ),
-  ]);
-  ktx2.dispose();
-  draco.dispose();
+  } = await loadModels(valleyUrl, renderer, small);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 4000);
 
@@ -480,114 +288,15 @@ export async function createChortenScene(
   const hex = (h: number) =>
     new THREE.Color().setHex(h, THREE.LinearSRGBColorSpace);
 
-  // Drawn through the finish: the scene into a half-float target (so the
-  // lights can run past white into the bloom), the bloom, then GRADE.
-  const target = new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.HalfFloatType,
-    samples: small ? 0 : 4,
+  const { composer, bokeh, bokehHalf, bokehMix, bloom, grade } = createPost({
+    renderer,
+    scene,
+    camera,
+    small,
+    getNearOnly: () => nearOnly,
+    hex,
+    NIGHT,
   });
-  const composer = new EffectComposer(renderer, target);
-  composer.addPass(new RenderPass(scene, camera));
-  // Depth of field, for the close shot among the people only (off elsewhere:
-  // it draws the scene's depth a second time). Their orbs don't write depth,
-  // so each takes the depth of what stands behind it: the held orb that of
-  // its person, in focus, the gathering's behind blurred, as a lens has it.
-  const bokeh = new BokehPass(scene, camera, {
-    focus: 1,
-    aperture: 0,
-    maxblur: 0.012,
-  });
-  bokeh.enabled = false;
-  // (Its depth drawn without the meadow's close-range parts, the blades,
-  // tussocks and dandelions: millions of triangles, drawn a second time for a
-  // depth no different from the ground's they stand on.)
-  // The blur itself drawn at half size, and laid over the picture only where
-  // it is more than a pixel or two across: at full size its 41 reads a pixel
-  // cost more than the rest of the finish together, and what it draws there
-  // is soft by its nature, so half the pixels show no different. Where the
-  // lens is in focus the picture is the scene's own, at full size.
-  const bokehHalf = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-  const bu = bokeh.uniforms as Record<string, THREE.IUniform>;
-  const bokehMix = new FullScreenQuad(
-    new THREE.ShaderMaterial({
-      defines: { DEPTH_PACKING: 1, PERSPECTIVE_CAMERA: 1 },
-      uniforms: {
-        tColor: { value: null },
-        tBlur: { value: bokehHalf.texture },
-        tDepth: bu.tDepth,
-        focus: bu.focus,
-        aperture: bu.aperture,
-        maxblur: bu.maxblur,
-        nearClip: bu.nearClip,
-        farClip: bu.farClip,
-        uWidth: { value: 1 },
-      },
-      vertexShader: /* glsl */ `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`,
-      fragmentShader: /* glsl */ `
-#include <common>
-#include <packing>
-varying vec2 vUv;
-uniform sampler2D tColor, tBlur, tDepth;
-uniform float focus, aperture, maxblur, nearClip, farClip, uWidth;
-void main() {
-  float viewZ = perspectiveDepthToViewZ(unpackRGBAToDepth(texture2D(tDepth, vUv)), nearClip, farClip);
-  // (The blur's reach in pixels, as BokehShader's furthest read.)
-  float px = abs(clamp((focus + viewZ) * aperture, -maxblur, maxblur)) * 0.4 * uWidth;
-  vec3 sharp = texture2D(tColor, vUv).rgb;
-  gl_FragColor = vec4(mix(sharp, texture2D(tBlur, vUv).rgb, smoothstep(0.75, 2.0, px)), 1.0);
-}`,
-    }),
-  );
-  bokeh.render = (renderer, writeBuffer, readBuffer) => {
-    const shown = nearOnly.map((n) => n.mesh.visible);
-    for (const n of nearOnly) n.mesh.visible = false;
-    // (As BokehPass draws it: the depth, then the blur, here into the half.)
-    scene.overrideMaterial = bokeh.materialDepth;
-    const clear = renderer.getClearColor(new THREE.Color());
-    const clearA = renderer.getClearAlpha();
-    const autoClear = renderer.autoClear;
-    renderer.autoClear = false;
-    renderer.setClearColor(0xffffff, 1);
-    renderer.setRenderTarget(bokeh.renderTargetDepth);
-    renderer.clear();
-    renderer.render(scene, camera);
-    scene.overrideMaterial = null;
-    nearOnly.forEach((n, i) => (n.mesh.visible = shown[i]));
-    bu.tColor.value = readBuffer.texture;
-    bu.nearClip.value = camera.near;
-    bu.farClip.value = camera.far;
-    renderer.setRenderTarget(bokehHalf);
-    renderer.clear();
-    bokeh.fsQuad.render(renderer);
-    (bokehMix.material as THREE.ShaderMaterial).uniforms.tColor.value = readBuffer.texture;
-    renderer.setRenderTarget(bokeh.renderToScreen ? null : writeBuffer);
-    renderer.clear();
-    bokehMix.render(renderer);
-    renderer.setClearColor(clear, clearA);
-    renderer.autoClear = autoClear;
-  };
-  {
-    const sizeBokeh = bokeh.setSize.bind(bokeh);
-    bokeh.setSize = (w: number, h: number) => {
-      sizeBokeh(w, h);
-      bokehHalf.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
-      (bokehMix.material as THREE.ShaderMaterial).uniforms.uWidth.value = w;
-    };
-  }
-  composer.addPass(bokeh);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.4, 0.84);
-  composer.addPass(bloom);
-  const grade = new ShaderPass(GRADE);
-  grade.uniforms.uDeep.value = hex(NIGHT);
-  grade.uniforms.uMaroon.value = hex(0x4a1a2c);
-  grade.uniforms.uGold.value = hex(0xc8a663);
-  grade.uniforms.uCream.value = hex(0xf2e9d8);
-  composer.addPass(grade);
 
   const shared = { uTime: { value: 0 }, uScale: { value: 800 } };
   // The breeze's strength (WIND): none under reduced motion.
@@ -4157,97 +3866,14 @@ void main() {
   let first = true;
   let wide = true;
 
-  /* QUALITY: the page keeps itself smooth on whatever device opens it, as
-     108.bt's does. After a few seconds' settling it averages real frames,
-     ninety at a time: past 21 ms (under about 48 a second) it draws at 0.85
-     of the pixels, down to 0.6 of them (and never under the screen's own:
-     sharpness, above); under 17.5 ms for two such spells running it steps
-     back up. A step it fell back from is not tried again for a minute, so it
-     never see-saws, unless the camera has gone on to another shot (FORGET
-     units off): the page's chapters differ in cost twofold, and a heavy
-     one's step down was held through the light ones after it. Pixels are what the finish costs by: fewer of them is
-     the one change that helps on every device and leaves the picture whole.
-     The lens's blur is off at the lowest. */
-  let quality = 1;
-  let lastNow = 0;
-  let startAt = -1;
-  let changedAt = -Infinity;
-  let fellAt = -Infinity;
-  let failedAt = Infinity; // the share it last fell back from
-  const failedFrom = new THREE.Vector3(); // and where the camera was
-  const FORGET = 8;
-  let sum = 0;
-  let count = 0;
-  let good = 0;
-  // (Sizes set in pixels, the lights' and dots' least and most, scaled with
-  // it: left as they were, each light grew against the smaller picture and
-  // the mandala's thousands ran together into a white sheet.)
-  const pxBase = new Map<THREE.IUniform, number>();
-  // How much of the first sharpness is drawn now.
-  let drawn = 1;
-  const setQuality = (q: number) => {
-    quality = Math.max(0.6, Math.min(1, q));
-    resize();
-    if (process.env.NODE_ENV !== "production") (window as unknown as { __grQuality?: number }).__grQuality = quality;
-  };
-  const watchFrames = () => {
-    const now = performance.now();
-    const dt = now - lastNow;
-    lastNow = now;
-    // (Not across a pause: a hidden tab, a stall loading, the first frame.)
-    if (dt <= 0 || dt > 250 || document.hidden) return;
-    if (startAt < 0) startAt = now;
-    if (now - startAt < 3000 || now - changedAt < 4000) {
-      sum = count = 0;
-      return;
-    }
-    sum += Math.min(dt, 50);
-    if (++count < 90) return;
-    const avg = sum / count;
-    sum = count = 0;
-    if (avg > 21) {
-      good = 0;
-      fellAt = now;
-      if (quality <= 0.6 + 1e-6) return;
-      failedAt = quality;
-      failedFrom.copy(camera.position);
-      setQuality(quality * 0.85);
-      changedAt = now;
-      return;
-    }
-    if (avg >= 17.5) {
-      good = 0;
-      return;
-    }
-    if (quality >= 1 - 1e-6 || ++good < 2) return;
-    const next = Math.min(1, quality / 0.85);
-    if (next >= failedAt - 1e-6) {
-      if (now - fellAt < 60000 && camera.position.distanceTo(failedFrom) < FORGET) return;
-      failedAt = Infinity;
-    }
-    good = 0;
-    setQuality(next);
-    changedAt = now;
-  };
+  // QUALITY (core/quality.ts) and the renderer's part of resize() (core/resize.ts).
+  const governor = createQuality(camera, resize);
+  const sizing = createResize({ renderer, composer, sharpness, pr, materials });
 
   function resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    renderer.setPixelRatio(sharpness(quality));
-    drawn = renderer.getPixelRatio() / pr;
-    for (const m of materials) {
-      const u = (m as THREE.ShaderMaterial).uniforms;
-      if (!u) continue;
-      for (const k of ["uMinPx", "uMaxPx", "uPx"]) {
-        const un = u[k];
-        if (!un || typeof un.value !== "number") continue;
-        if (!pxBase.has(un)) pxBase.set(un, un.value);
-        un.value = pxBase.get(un)! * drawn;
-      }
-    }
-    renderer.setSize(w, h, false);
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(w, h);
+    sizing.size(w, h, governor.quality);
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 56 : 40;
     wide = w >= 1024 && camera.aspect > 1.2;
@@ -4259,7 +3885,7 @@ void main() {
     shared.uScale.value = renderer.getContext().drawingBufferHeight;
   }
   resize();
-  if (process.env.NODE_ENV !== "production") (window as unknown as { __grSetQuality?: (q: number) => void }).__grSetQuality = (q) => setQuality(q);
+  if (process.env.NODE_ENV !== "production") (window as unknown as { __grSetQuality?: (q: number) => void }).__grSetQuality = (q) => governor.setQuality(q);
 
   /* Pointer sway, as 108.bt's hero has it: the camera swings up to SWAY
      degrees either way as the pointer crosses the window, left and right
@@ -4556,8 +4182,8 @@ void main() {
     frame(s) {
       // (Only frames drawn at the page's own pace, not filmed ones.)
       // (Not while resting: its frames are spaced on purpose.)
-      if (s.dt > 0 && !s.resting) watchFrames();
-      else lastNow = performance.now();
+      if (s.dt > 0 && !s.resting) governor.watchFrames();
+      else governor.lastNow = performance.now();
       shared.uTime.value = s.time;
       const a = s.fade;
       // Where on the night's way, and from it how far down the valley to the
@@ -4653,7 +4279,7 @@ void main() {
         l.intensity = 1.1 * lamps * (1 + 0.6 * swell) * (1 - beamsOn);
       // (Scaled by the render scale: at the governor's coarser steps the same
       // glow covers more of the frame, and the mandala's lights ran together.)
-      bloom.strength = (0.55 + 0.3 * swell) * (1 - 0.65 * noonK) * (0.4 + 0.6 * Math.min(1, drawn));
+      bloom.strength = (0.55 + 0.3 * swell) * (1 - 0.65 * noonK) * (0.4 + 0.6 * Math.min(1, sizing.drawn));
       // (By day only the brightest bloom: sunlit white stone stays stone.)
       bloom.threshold = 0.84 + 0.12 * noonK;
       crowdMat.uniforms.uBreath.value = s.breath;
@@ -4998,7 +4624,7 @@ void main() {
               )) *
             (1 - THREE.MathUtils.smoothstep(gatherNow, 0.05, 0.3)) *
             pull;
-      bokeh.enabled = lens > 0.01 && quality > 0.65;
+      bokeh.enabled = lens > 0.01 && governor.quality > 0.65;
       if (bokeh.enabled) {
         const u = bokeh.uniforms as Record<string, THREE.IUniform>;
         u.focus.value = camera.position.distanceTo(firstUp(gatherNow, firstAt));

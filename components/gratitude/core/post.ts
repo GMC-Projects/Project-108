@@ -1,0 +1,140 @@
+/* The finish: the scene drawn into a half-float target, the lens blur (close shot only),
+   the bloom, then GRADE. Moved verbatim from chortenScene.ts; the one addition is
+   getNearOnly, since the meadow's close-range parts (nearOnly) are made after this. */
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
+import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { GRADE } from "../shaders/post";
+
+export function createPost({
+  renderer,
+  scene,
+  camera,
+  small,
+  getNearOnly,
+  hex,
+  NIGHT,
+}: {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  small: boolean;
+  getNearOnly: () => { mesh: THREE.Object3D }[];
+  hex: (h: number) => THREE.Color;
+  NIGHT: number;
+}) {
+  // Drawn through the finish: the scene into a half-float target (so the
+  // lights can run past white into the bloom), the bloom, then GRADE.
+  const target = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType,
+    samples: small ? 0 : 4,
+  });
+  const composer = new EffectComposer(renderer, target);
+  composer.addPass(new RenderPass(scene, camera));
+  // Depth of field, for the close shot among the people only (off elsewhere:
+  // it draws the scene's depth a second time). Their orbs don't write depth,
+  // so each takes the depth of what stands behind it: the held orb that of
+  // its person, in focus, the gathering's behind blurred, as a lens has it.
+  const bokeh = new BokehPass(scene, camera, {
+    focus: 1,
+    aperture: 0,
+    maxblur: 0.012,
+  });
+  bokeh.enabled = false;
+  // (Its depth drawn without the meadow's close-range parts, the blades,
+  // tussocks and dandelions: millions of triangles, drawn a second time for a
+  // depth no different from the ground's they stand on.)
+  // The blur itself drawn at half size, and laid over the picture only where
+  // it is more than a pixel or two across: at full size its 41 reads a pixel
+  // cost more than the rest of the finish together, and what it draws there
+  // is soft by its nature, so half the pixels show no different. Where the
+  // lens is in focus the picture is the scene's own, at full size.
+  const bokehHalf = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const bu = bokeh.uniforms as Record<string, THREE.IUniform>;
+  const bokehMix = new FullScreenQuad(
+    new THREE.ShaderMaterial({
+      defines: { DEPTH_PACKING: 1, PERSPECTIVE_CAMERA: 1 },
+      uniforms: {
+        tColor: { value: null },
+        tBlur: { value: bokehHalf.texture },
+        tDepth: bu.tDepth,
+        focus: bu.focus,
+        aperture: bu.aperture,
+        maxblur: bu.maxblur,
+        nearClip: bu.nearClip,
+        farClip: bu.farClip,
+        uWidth: { value: 1 },
+      },
+      vertexShader: /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+      fragmentShader: /* glsl */ `
+#include <common>
+#include <packing>
+varying vec2 vUv;
+uniform sampler2D tColor, tBlur, tDepth;
+uniform float focus, aperture, maxblur, nearClip, farClip, uWidth;
+void main() {
+  float viewZ = perspectiveDepthToViewZ(unpackRGBAToDepth(texture2D(tDepth, vUv)), nearClip, farClip);
+  // (The blur's reach in pixels, as BokehShader's furthest read.)
+  float px = abs(clamp((focus + viewZ) * aperture, -maxblur, maxblur)) * 0.4 * uWidth;
+  vec3 sharp = texture2D(tColor, vUv).rgb;
+  gl_FragColor = vec4(mix(sharp, texture2D(tBlur, vUv).rgb, smoothstep(0.75, 2.0, px)), 1.0);
+}`,
+    }),
+  );
+  bokeh.render = (renderer, writeBuffer, readBuffer) => {
+    const nearOnly = getNearOnly();
+    const shown = nearOnly.map((n) => n.mesh.visible);
+    for (const n of nearOnly) n.mesh.visible = false;
+    // (As BokehPass draws it: the depth, then the blur, here into the half.)
+    scene.overrideMaterial = bokeh.materialDepth;
+    const clear = renderer.getClearColor(new THREE.Color());
+    const clearA = renderer.getClearAlpha();
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setClearColor(0xffffff, 1);
+    renderer.setRenderTarget(bokeh.renderTargetDepth);
+    renderer.clear();
+    renderer.render(scene, camera);
+    scene.overrideMaterial = null;
+    nearOnly.forEach((n, i) => (n.mesh.visible = shown[i]));
+    bu.tColor.value = readBuffer.texture;
+    bu.nearClip.value = camera.near;
+    bu.farClip.value = camera.far;
+    renderer.setRenderTarget(bokehHalf);
+    renderer.clear();
+    bokeh.fsQuad.render(renderer);
+    (bokehMix.material as THREE.ShaderMaterial).uniforms.tColor.value = readBuffer.texture;
+    renderer.setRenderTarget(bokeh.renderToScreen ? null : writeBuffer);
+    renderer.clear();
+    bokehMix.render(renderer);
+    renderer.setClearColor(clear, clearA);
+    renderer.autoClear = autoClear;
+  };
+  {
+    const sizeBokeh = bokeh.setSize.bind(bokeh);
+    bokeh.setSize = (w: number, h: number) => {
+      sizeBokeh(w, h);
+      bokehHalf.setSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
+      (bokehMix.material as THREE.ShaderMaterial).uniforms.uWidth.value = w;
+    };
+  }
+  composer.addPass(bokeh);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.4, 0.84);
+  composer.addPass(bloom);
+  const grade = new ShaderPass(GRADE);
+  grade.uniforms.uDeep.value = hex(NIGHT);
+  grade.uniforms.uMaroon.value = hex(0x4a1a2c);
+  grade.uniforms.uGold.value = hex(0xc8a663);
+  grade.uniforms.uCream.value = hex(0xf2e9d8);
+  composer.addPass(grade);
+  return { composer, bokeh, bokehHalf, bokehMix, bloom, grade };
+}
