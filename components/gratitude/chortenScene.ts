@@ -31,25 +31,25 @@ import * as THREE from "three";
 import { type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   mergeGeometries,
-  mergeVertices,
 } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { PROFILE, STUPA_ASPECT } from "./valley/chorten-profile";
 import { ATTRIBUTION, FEET, bedEdge, groundAt } from "./valley/site";
 import { stoneWest } from "./valley/river";
-import { PEAK_VERT, PEAK_FRAG } from "./shaders/mountains";
-import { MISTLAYER_VERT, MISTLAYER_FRAG } from "./shaders/mist";
 import { POLLEN_VERT, POLLEN_FRAG, RIP_FRAG, RIP_N } from "./shaders/pointer";
-import { TERRAIN_VERT, TERRAIN_FRAG } from "./shaders/terrain";
-import { CHORTEN_VERT_HEAD, CSHADOW_VERT, CSHADOW_FRAG, BLUR_FRAG, CHORTEN_FRAG_HEAD, CHORTEN_FRAG_TAIL } from "./shaders/chortens";
-import { PLANT_VERT, PLANT_FRAG, BLADE_VERT, BLADE_FRAG, FLOWER_VERT, FLOWER_FRAG, SPECK_VERT, SPECK_FRAG } from "./shaders/vegetation";
-import { CONTACT_VERT, CONTACT_FRAG, FOUND_VERT, FOUND_FRAG, BEAM_VERT, BEAM_FRAG } from "./shaders/sites";
-import { SKY_VERT, SKY_FRAG } from "./shaders/sky";
-import { FLECK_VERT, FLECK_FRAG, LIGHT_VERT, LIGHT_FRAG, FIG_VERT, FIG_FRAG, CROWD_VERT, CROWD_FRAG, SEATED_VERT, SEATED_FRAG } from "./shaders/crowd";
+import { CSHADOW_VERT, CSHADOW_FRAG, BLUR_FRAG } from "./shaders/chortens";
+import { FLECK_VERT, FLECK_FRAG, FIG_VERT, FIG_FRAG, CROWD_VERT, CROWD_FRAG, SEATED_VERT, SEATED_FRAG } from "./shaders/crowd";
 import { loadValley, loadModels } from "./core/assets";
 import { createRenderer } from "./core/renderer";
 import { createPost } from "./core/post";
 import { createQuality } from "./core/quality";
 import { createResize } from "./core/resize";
+import { createSky } from "./world/sky";
+import { buildTerrain } from "./world/terrain";
+import { buildMountains } from "./world/mountains";
+import { buildChortens } from "./world/chortens";
+import { buildFoundations, buildLamps } from "./world/sites";
+import { buildPlants, buildMeadow, buildTreeShade } from "./world/vegetation";
+import { buildMist } from "./world/mist";
 
 export { ATTRIBUTION };
 
@@ -105,134 +105,6 @@ const WALK = 1.5;
 const CHORTEN_H = HS * WALK;
 
 const NIGHT = 0x0d0408; // the page's maroon-night
-
-/* The land's mesh made finer along the Mao Chhu's banks, so TERRAIN_VERT's
-   cut (sinkAt) is a step and not a ramp ten metres wide: each of the mesh's
-   two-unit triangles on the stone short of the deep water, and a ring of
-   them round it, split `n` ways along each side, their new points laid on
-   the old surface (TERRAIN_VERT sinks them). The ring keeps the split ones'
-   edges on level grass or deep water, where the sink is even and no crack
-   opens against an unsplit neighbour. `bank` is bank.webp's pixels. */
-function refineBanks(g: THREE.BufferGeometry, bank: ImageData, n: number) {
-  const pos = g.getAttribute("position"),
-    nor = g.getAttribute("normal"),
-    col = g.getAttribute("color");
-  const idx = g.index!;
-  const tris = idx.count / 3;
-  // (bank.webp over uRiverBox, x -130 to 880, z -180 to 75.)
-  const into = (x: number, z: number) => {
-    const i = Math.floor(((x + 130) / 1010) * bank.width),
-      j = Math.floor(((z + 180) / 255) * bank.height);
-    if (i < 0 || i >= bank.width || j < 0 || j >= bank.height) return -1;
-    const k = (j * bank.width + i) * 4;
-    // (-1 off the map; 0 on grass; 2 in deep water; 1 on the bank.)
-    return bank.data[k] === 0
-      ? 0
-      : bank.data[k + 2] === 0 && bank.data[k] > 20
-        ? 2
-        : 1;
-  };
-  const near = new Uint8Array(pos.count);
-  const corner = (t: number, c: number) => idx.getX(t * 3 + c);
-  for (let t = 0; t < tris; t++) {
-    let on = false;
-    for (let s = 0; s <= 4 && !on; s++)
-      for (let r = 0; r <= 4 - s && !on; r++) {
-        const a = corner(t, 0),
-          b = corner(t, 1),
-          c = corner(t, 2),
-          w = 1 - (s + r) / 4;
-        const x =
-          pos.getX(a) * w + pos.getX(b) * (s / 4) + pos.getX(c) * (r / 4);
-        const z =
-          pos.getZ(a) * w + pos.getZ(b) * (s / 4) + pos.getZ(c) * (r / 4);
-        on = into(x, z) === 1;
-      }
-    if (on) for (let c = 0; c < 3; c++) near[corner(t, c)] = 1;
-  }
-  // How many ways to split each: the mesh's two-unit cells `n`, its five-by-two
-  // ones beyond (the river's far reaches) twice that, so the points of either
-  // fall on a shared lattice; 0, not split.
-  const split = (t: number) => {
-    const a = corner(t, 0),
-      b = corner(t, 1),
-      c = corner(t, 2);
-    if (!near[a] && !near[b] && !near[c]) return 0;
-    const span = Math.max(
-      Math.abs(pos.getX(a) - pos.getX(b)),
-      Math.abs(pos.getX(a) - pos.getX(c)),
-      Math.abs(pos.getZ(a) - pos.getZ(b)),
-      Math.abs(pos.getZ(a) - pos.getZ(c)),
-    );
-    // (Within a tenth: Draco's quantising leaves the mesh's points a little off its grid.)
-    return Math.abs(span - 2) < 0.1 ? n : Math.abs(span - 5) < 0.1 ? n * 2 : 0;
-  };
-  const cs = col.itemSize;
-  const P: number[] = [],
-    N: number[] = [],
-    C: number[] = [];
-  for (let v = 0; v < pos.count; v++) {
-    P.push(pos.getX(v), pos.getY(v), pos.getZ(v));
-    N.push(nor.getX(v), nor.getY(v), nor.getZ(v));
-    for (let i = 0; i < cs; i++) C.push(col.getComponent(v, i));
-  }
-  const out: number[] = [];
-  const at = new Map<number, number>();
-  const key = (x: number, z: number) =>
-    Math.round(x * 16 + 16000) * 100000 + Math.round(z * 16 + 16000);
-  for (let v = 0; v < pos.count; v++) at.set(key(pos.getX(v), pos.getZ(v)), v);
-  for (let t = 0; t < tris; t++) {
-    const a = corner(t, 0),
-      b = corner(t, 1),
-      c = corner(t, 2);
-    const n = split(t);
-    if (!n) {
-      out.push(a, b, c);
-      continue;
-    }
-    const vert = (s: number, r: number) => {
-      const w = 1 - (s + r) / n,
-        u = s / n,
-        q = r / n;
-      const x = pos.getX(a) * w + pos.getX(b) * u + pos.getX(c) * q;
-      const z = pos.getZ(a) * w + pos.getZ(b) * u + pos.getZ(c) * q;
-      const k = key(x, z);
-      let v = at.get(k);
-      if (v === undefined) {
-        v = P.length / 3;
-        at.set(k, v);
-        P.push(x, pos.getY(a) * w + pos.getY(b) * u + pos.getY(c) * q, z);
-        for (let i = 0; i < 3; i++)
-          N.push(
-            nor.getComponent(a, i) * w +
-              nor.getComponent(b, i) * u +
-              nor.getComponent(c, i) * q,
-          );
-        for (let i = 0; i < cs; i++)
-          C.push(
-            col.getComponent(a, i) * w +
-              col.getComponent(b, i) * u +
-              col.getComponent(c, i) * q,
-          );
-      }
-      return v;
-    };
-    for (let s = 0; s < n; s++)
-      for (let r = 0; r < n - s; r++) {
-        out.push(vert(s, r), vert(s + 1, r), vert(s, r + 1));
-        if (r < n - s - 1)
-          out.push(vert(s + 1, r), vert(s + 1, r + 1), vert(s, r + 1));
-      }
-  }
-  const f = new THREE.BufferGeometry();
-  f.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
-  f.setAttribute("normal", new THREE.Float32BufferAttribute(N, 3));
-  f.setAttribute("color", new THREE.Float32BufferAttribute(C, cs));
-  f.setIndex(out);
-  f.computeBoundingSphere();
-  f.computeBoundingBox();
-  return f;
-}
 
 export async function createChortenScene(
   canvas: HTMLCanvasElement,
@@ -342,184 +214,8 @@ export async function createChortenScene(
     new THREE.Vector3(525, 135, 190).multiplyScalar(0.5),
   );
 
-  /* ── The sky ── */
-  const skyMat = new THREE.ShaderMaterial({
-    vertexShader: SKY_VERT,
-    fragmentShader: SKY_FRAG,
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      uZenith: { value: hex(NIGHT) },
-      uHorizon: { value: hex(NIGHT) },
-      uGlow: { value: new THREE.Color(0, 0, 0) },
-      uSun: { value: new THREE.Vector3(1, 0, 0) },
-      uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
-      uMoonAmt: { value: 1 },
-      uSunAmt: { value: 0 },
-      uClouds: { value: 1 },
-      uCloudCol: { value: new THREE.Color() },
-      uNight: night.uNight,
-      uStars: { value: 1 },
-      uShow: { value: 1 },
-      uTime: shared.uTime,
-    },
-  });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), skyMat);
-  sky.renderOrder = -1;
-  sky.frustumCulled = false;
-  scene.add(sky);
-  geometries.push(sky.geometry);
-  materials.push(skyMat);
-
-  /* The light, as keyframes on daylight (0 night .. 1 noon): zenith,
-     horizon, the sun's glow, the key light and the sky's fill. A clear
-     moonlit night, the blue hour, the first gold light behind the ridges,
-     and on to midday, when the last of the 108 was finished (11:58 to
-     12:00): a clear sky, the sun high in the south. */
-  const KEYS = [
-    {
-      at: 0,
-      zenith: 0x161c3e,
-      horizon: 0x3a4677,
-      glow: 0x000000,
-      key: [0.5, 0.58, 0.78],
-      fill: [0.13, 0.16, 0.26],
-      stars: 1,
-      moon: 1,
-    },
-    {
-      at: 0.3,
-      zenith: 0x1a2350,
-      horizon: 0x5a4a74,
-      glow: 0x6a3a40,
-      key: [0.58, 0.56, 0.72],
-      fill: [0.14, 0.15, 0.24],
-      stars: 0.5,
-      moon: 0.8,
-    },
-    {
-      at: 0.55,
-      zenith: 0x2b3d6e,
-      horizon: 0xd9935a,
-      glow: 0xffa860,
-      key: [0.95, 0.76, 0.58],
-      fill: [0.18, 0.17, 0.22],
-      stars: 0.08,
-      moon: 0.45,
-    },
-    {
-      at: 1,
-      zenith: 0x3f70b4,
-      horizon: 0xbfd4e4,
-      glow: 0x0c0c0a,
-      key: [1.05, 1.02, 0.95],
-      fill: [0.36, 0.42, 0.52],
-      stars: 0,
-      moon: 0,
-    },
-  ];
-  const cb = new THREE.Color();
-  // Clouds: blue-grey by night (lit pale near the moon in the shader), rose at
-  // first light, white at noon.
-  const cloudNight = hex(0x3c4570);
-  const cloudDawn = hex(0xb08a8c);
-  const cloudNoon = hex(0xc4ccd6);
-  /* The moon hangs low in the upper right of the opening view, over the far
-     end of the valley; the night's light comes from it. */
-  const view = new THREE.Vector3().subVectors(T0, C0).setY(0).normalize();
-  const right = new THREE.Vector3(-view.z, 0, view.x);
-  const moonDir = view
-    .clone()
-    .addScaledVector(right, 0.42)
-    .setY(0.15)
-    .normalize();
-  /* The night's light on the land comes from the moon's side of the valley
-     (east, the opening view's right) and a little behind the eye, low, so
-     it rakes across the hills: the slopes facing us still lit, but each one
-     turned to it brighter than the one turned away, and the land's height
-     and folds read. (From over the viewer's
-     shoulder, as 108.bt lights its hero, every slope facing us lit alike, and
-     the hills read flat. bake_ground.py traces its shadows from here: NIGHT.) */
-  // (As high as the old light, so open ground keeps its brightness; only its
-  // way round has changed.)
-  const nightLight = view
-    .clone()
-    .multiplyScalar(-0.4)
-    .add(new THREE.Vector3(0, 1.1, 0))
-    .addScaledVector(right, 0.7)
-    .normalize();
-  // The sun comes up behind the ridges to the east (-z).
-  const sunDir = new THREE.Vector3();
-  const noonSun = moonDir
-    .clone()
-    .setY(0)
-    .normalize()
-    .multiplyScalar(Math.cos(0.5))
-    .setY(Math.sin(0.5));
-  function daylight(d: number) {
-    let i = 0;
-    while (i < KEYS.length - 2 && d > KEYS[i + 1].at) i++;
-    const A = KEYS[i];
-    const B = KEYS[i + 1];
-    const t = THREE.MathUtils.clamp((d - A.at) / (B.at - A.at), 0, 1);
-    const mixHex = (a: number, b: number, out: THREE.Color) =>
-      out.copy(hex(a)).lerp(cb.copy(hex(b)), t);
-    mixHex(A.zenith, B.zenith, skyMat.uniforms.uZenith.value);
-    mixHex(A.horizon, B.horizon, skyMat.uniforms.uHorizon.value);
-    mixHex(A.glow, B.glow, skyMat.uniforms.uGlow.value);
-    // The fog and the river take the low sky, cooled toward the zenith.
-    night.uHaze.value
-      .copy(skyMat.uniforms.uHorizon.value)
-      .lerp(skyMat.uniforms.uZenith.value, 0.4);
-    skyMat.uniforms.uStars.value = A.stars + (B.stars - A.stars) * t;
-    skyMat.uniforms.uMoonAmt.value = A.moon + (B.moon - A.moon) * t;
-    skyMat.uniforms.uMoonDir.value.copy(moonDir);
-    (night.uMoonCol.value as THREE.Vector3).set(
-      ...(A.key.map((v, k) => v + (B.key[k] - v) * t) as [
-        number,
-        number,
-        number,
-      ]),
-    );
-    (night.uAmbient.value as THREE.Vector3).set(
-      ...(A.fill.map((v, k) => v + (B.fill[k] - v) * t) as [
-        number,
-        number,
-        number,
-      ]),
-    );
-    // East is -z; in November the sun comes up a little south of east, and
-    // by noon stands where the moon hung through the night (moonDir's way
-    // round, the upper right of the valley's view), higher.
-    const noon = THREE.MathUtils.smoothstep(d, 0.55, 1);
-    sunDir
-      .set(0.35, 0.02 + 0.18 * Math.min(d / 0.55, 1), -0.94)
-      .normalize()
-      .lerp(noonSun, noon)
-      .normalize();
-    skyMat.uniforms.uSunAmt.value = noon;
-    skyMat.uniforms.uSun.value.copy(sunDir);
-    // The key light turns part way toward the low sun, so the slopes still
-    // read; by noon it is the sun's.
-    night.uMoon.value
-      .copy(nightLight)
-      .lerp(
-        sunDir,
-        THREE.MathUtils.lerp(
-          0.55 * THREE.MathUtils.smoothstep(d, 0.25, 0.55),
-          1,
-          noon,
-        ),
-      )
-      .normalize();
-    dayU.value = 0.45 * THREE.MathUtils.smoothstep(d, 0.2, 0.55) + 0.55 * noon;
-    skyMat.uniforms.uCloudCol.value
-      .copy(cloudNight)
-      .lerp(cloudDawn, THREE.MathUtils.smoothstep(d, 0.2, 0.55))
-      .lerp(cloudNoon, noon);
-  }
-
-  /* ── The valley model: the terrain, painted in the shader ── */
+  // The valley model's bundles, shared by the sky, the land, the chortens and the crowd
+  // (made before the sky, which sets dayU; the land is built in world/terrain.ts).
   // (The gathering's own marks on the ground, filled in once the people are placed.)
   const crowdMap = {
     uCrowd: { value: null as THREE.Texture | null },
@@ -539,7 +235,23 @@ export async function createChortenScene(
     uChBox: { value: new THREE.Vector4(0, 0, 1, 1) },
     uChAmt: { value: 0 },
   };
-  const textures = [
+  const { skyMat, sky, daylight, moonDir, nightLight, noonSun } = createSky({
+    hex,
+    NIGHT,
+    night,
+    shared,
+    dayU,
+    T0,
+    C0,
+    scene,
+    geometries,
+    materials,
+  });
+
+  const { textures, bankPx, bankSink } = buildTerrain({
+    gltf,
+    renderer,
+    small,
     detailTex,
     grain0,
     grain1,
@@ -549,119 +261,23 @@ export async function createChortenScene(
     gravelCol,
     bankGrain,
     waterNor,
-  ];
-  for (const t of textures) {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.NoColorSpace; // written straight out, as their own sRGB
-    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  }
-  /* The plants' cover packed into the land's shade map's blue (it uses only
-     red and green; both lie over the same box), freeing one of the land
-     shader's sixteen textures for the pointer's ripples: past sixteen, one
-     goes unbound and the GPU warns every frame. */
-  const shadeCover = (() => {
-    const si = groundShade.image as HTMLImageElement;
-    const ci = plantCover.image as HTMLImageElement;
-    const cv = document.createElement("canvas");
-    cv.width = si.width;
-    cv.height = si.height;
-    const cx = cv.getContext("2d", { willReadFrequently: true })!;
-    cx.drawImage(ci, 0, 0, si.width, si.height);
-    const cover = cx.getImageData(0, 0, si.width, si.height).data;
-    cx.clearRect(0, 0, si.width, si.height);
-    cx.drawImage(si, 0, 0);
-    const out = cx.getImageData(0, 0, si.width, si.height);
-    for (let i = 0; i < out.data.length; i += 4) {
-      out.data[i + 2] = cover[i];
-      out.data[i + 3] = 255;
-    }
-    cx.putImageData(out, 0, 0);
-    const t = new THREE.CanvasTexture(cv);
-    groundShade.dispose();
-    plantCover.dispose();
-    return t;
-  })();
-  for (const t of [shadeCover, riverTex, bankTex, bankShadeTex]) {
-    t.colorSpace = THREE.NoColorSpace;
-    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    textures.push(t);
-  }
-  // The banks' map read back (bake_bank.py), for the mesh made finer along
-  // them and to keep the grass off ground the cut lowers.
-  const bankPx = (() => {
-    const bc = document.createElement("canvas");
-    const bimg = bankTex.image as HTMLImageElement;
-    bc.width = bimg.width;
-    bc.height = bimg.height;
-    const bx = bc.getContext("2d", { willReadFrequently: true })!;
-    bx.drawImage(bimg, 0, 0);
-    return bx.getImageData(0, 0, bc.width, bc.height);
-  })();
-  // ...and the bank's baked shape (bake_bank_shade.py, its red), so what
-  // stands on the bank stands on it, not on the level ground above it.
-  const shadePx = (() => {
-    const bc = document.createElement("canvas");
-    const bimg = bankShadeTex.image as HTMLImageElement;
-    bc.width = bimg.width;
-    bc.height = bimg.height;
-    const bx = bc.getContext("2d", { willReadFrequently: true })!;
-    bx.drawImage(bimg, 0, 0);
-    return bx.getImageData(0, 0, bc.width, bc.height);
-  })();
-  /** How far the bank has fallen below the meadow at (x, z), units. */
-  const bankSink = (x: number, z: number) => {
-    const i = Math.floor(((x + 130) / 1010) * shadePx.width),
-      j = Math.floor(((z + 180) / 255) * shadePx.height);
-    if (i < 0 || i >= shadePx.width || j < 0 || j >= shadePx.height) return 0;
-    return (shadePx.data[(j * shadePx.width + i) * 4] / 255) * 2;
-  };
-  gltf.scene.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    let g = mesh.geometry as THREE.BufferGeometry;
-    if (!g.getAttribute("normal")) g.computeVertexNormals();
-    // (Finer along the banks: a quarter of a unit, half on a phone, so the
-    // cut stands as steep as it is baked.)
-    const fine = refineBanks(g, bankPx, small ? 4 : 8);
-    g.dispose();
-    g = mesh.geometry = fine;
-    geometries.push(g);
-    (mesh.material as THREE.Material).dispose();
-    mesh.material = new THREE.ShaderMaterial({
-      vertexShader: TERRAIN_VERT,
-      fragmentShader: TERRAIN_FRAG,
-      uniforms: {
-        ...night,
-        uGrain0: { value: grain0 },
-        uGrain1: { value: grain1 },
-        uNor0: { value: nor0 },
-        uNor1: { value: nor1 },
-        uNor2: { value: nor2 },
-        uGravelCol: { value: gravelCol },
-        uBankGrain: { value: bankGrain },
-        uWaterNor: { value: waterNor },
-        ...ripU,
-        uDetail: { value: detailTex },
-        uGroundShade: { value: shadeCover },
-        uRiver: { value: riverTex },
-        uBank: { value: bankTex },
-        uBankShade: { value: bankShadeTex },
-        // (scripts/valley/bake_river.py's RIVER: x0, z0, x1, z1.)
-        uRiverBox: { value: new THREE.Vector4(-130, -180, 880, 75) },
-        uMoonSky: { value: moonDir },
-        uRiverOn: { value: 1 },
-        // The area the bake covers, x0, z0, x1, z1 (public/gratitude/ground-bake.json).
-        uBakeBox: { value: new THREE.Vector4(-692, -569, 878, 553) },
-        ...chShadowU,
-        ...crowdMap,
-        uDay: dayU,
-        uTime: shared.uTime,
-        uWind: windU,
-      },
-    });
-    materials.push(mesh.material as THREE.Material);
+    groundShade,
+    plantCover,
+    riverTex,
+    bankTex,
+    bankShadeTex,
+    night,
+    ripU,
+    moonDir,
+    chShadowU,
+    crowdMap,
+    dayU,
+    shared,
+    windU,
+    scene,
+    geometries,
+    materials,
   });
-  scene.add(gltf.scene);
 
   // The scenery's own dice, so adding to it never moves the people's seats.
   let sseed = 108;
@@ -669,213 +285,16 @@ export async function createChortenScene(
     sseed = (sseed * 16807) % 2147483647;
     return (sseed - 1) / 2147483646;
   };
-  /* ── The ranges beyond the valley: 108.bt's ── */
-  /* Their foothills and middle ridges (not the snow summits: Gelephu looks
-     out on forested hills), set in rings round the valley, each copy turned
-     to face it and some mirrored, so no one shape repeats side by side. The
-     baked daylight colour is greyed and lit by the night, and each ring
-     falls further into the haze, so they step back in tone. */
-  {
-    const centre = new THREE.Vector3(93, 0, -8);
-    const peakMat = (
-      map: THREE.Texture | null,
-      haze: number,
-      top: number,
-      dim = 1,
-      hazeK = 1,
-    ) => {
-      const m = new THREE.ShaderMaterial({
-        vertexShader: PEAK_VERT,
-        fragmentShader: PEAK_FRAG,
-        uniforms: {
-          ...night,
-          uDay: dayU,
-          uMap: { value: map },
-          uFar: { value: haze },
-          uTop: { value: top },
-          uDim: { value: dim },
-          uHazeK: { value: hazeK },
-        },
-      });
-      materials.push(m);
-      return m;
-    };
-    const ranges: [string, number, number, number, number][] = [
-      // name, ring radius, copies, height above the floor, how far into the haze
-      ["Alpine_Foothills", 1150, 7, 55, 0.5],
-      ["Alpine_Middle_Ridges", 1750, 7, 105, 0.68],
-      ["Alpine_Middle_Ridges", 2450, 6, 160, 0.82],
-    ];
-    peaksGltf.scene.updateMatrixWorld(true);
-    ranges.forEach(([name, radius, copies, height, haze], ri) => {
-      const src = peaksGltf.scene.getObjectByName(name);
-      let mesh: THREE.Mesh | null = null;
-      src?.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && !mesh) mesh = o as THREE.Mesh;
-      });
-      if (!mesh) return;
-      const m0 = mesh as THREE.Mesh;
-      // (Shaded smooth: as made, their faces were flat, and the ridges read
-      // as facets.)
-      // (Copied out of their interleaved buffers first, which mergeVertices
-      // cannot write.)
-      const src0 = m0.geometry as THREE.BufferGeometry;
-      const flat = new THREE.BufferGeometry();
-      for (const name of ["position", "uv"]) {
-        const at = src0.getAttribute(name);
-        if (!at) continue;
-        const arr = new Float32Array(at.count * at.itemSize);
-        for (let v = 0; v < at.count; v++)
-          for (let c = 0; c < at.itemSize; c++)
-            arr[v * at.itemSize + c] = at.getComponent(v, c);
-        flat.setAttribute(name, new THREE.BufferAttribute(arr, at.itemSize));
-      }
-      if (src0.index)
-        flat.setIndex(Array.from(src0.index.array as ArrayLike<number>));
-      const g = mergeVertices(flat, 1e-3);
-      flat.dispose();
-      g.computeVertexNormals();
-      g.computeBoundingBox();
-      const b = g.boundingBox!;
-      const width = b.max.x - b.min.x;
-      const tall = b.max.y - b.min.y;
-      const mat = peakMat(
-        (m0.material as THREE.MeshBasicMaterial).map ?? null,
-        haze,
-        height,
-      );
-      const arc = ((2 * Math.PI * radius) / copies) * 1.5;
-      for (let i = 0; i < copies; i++) {
-        const a = ((i + ri * 0.37) / copies) * Math.PI * 2;
-        const at = new THREE.Vector3(Math.cos(a), 0, Math.sin(a))
-          .multiplyScalar(radius)
-          .add(centre);
-        const copy = new THREE.Mesh(g, mat);
-        // (Each a little wider or narrower and turned its own way, from its
-        // own place in the ring, so one shape does not come round again.)
-        const jit = (k: number) => {
-          const v =
-            Math.sin((i + 1) * 12.9898 + (ri + 1) * 78.233 + k * 37.719) *
-            43758.5453;
-          return v - Math.floor(v);
-        };
-        const sx = (arc / width) * (0.8 + 0.45 * jit(1)) * (i % 2 ? -1 : 1);
-        const sy = (height * (0.8 + 0.4 * srnd())) / tall;
-        // (Six tenths deep: at their full depth their front slopes reached
-        // out through the foothills, in blue patches.)
-        copy.scale.set(sx, sy, Math.abs(sx) * 0.6);
-        // Their ranges face +z, toward the camera at their origin: turned to face the valley.
-        const toward = centre.clone().sub(at).normalize();
-        copy.rotation.y =
-          Math.atan2(toward.x, toward.z) + (jit(2) - 0.5) * 0.35;
-        copy.position.set(at.x, -b.min.y * sy - 12, at.z);
-        copy.frustumCulled = false;
-        copy.renderOrder = -0.5;
-        scene.add(copy);
-      }
-      geometries.push(g);
-    });
-
-    /* The foothills: low forested ridges in a ring between the valley and
-       the first of the ranges, rising out from under the plain's edge, so
-       the land steps up to the mountains and does not run flat into their
-       feet along one line. Coloured as the ranges are (PEAK_FRAG), nearer
-       and so less into the haze. (Their own dice.) */
-    {
-      let hseed = 3301;
-      const hrnd = () => {
-        hseed = (hseed * 16807) % 2147483647;
-        return (hseed - 1) / 2147483646;
-      };
-      const G = 64;
-      const lat = Array.from({ length: G * G }, () => hrnd());
-      const vn2 = (x: number, y: number) => {
-        const i = Math.floor(x),
-          j = Math.floor(y);
-        let fx = x - i,
-          fy = y - j;
-        fx = fx * fx * (3 - 2 * fx);
-        fy = fy * fy * (3 - 2 * fy);
-        const h = (a: number, b: number) =>
-          lat[(((a % G) + G) % G) * G + (((b % G) + G) % G)];
-        return (
-          (h(i, j) * (1 - fx) + h(i + 1, j) * fx) * (1 - fy) +
-          (h(i, j + 1) * (1 - fx) + h(i + 1, j + 1) * fx) * fy
-        );
-      };
-      // Ridged: crests and the gullies between them, at three sizes.
-      const ridges = (x: number, z: number) => {
-        let r = 0,
-          amp = 0.55,
-          f = 1 / 160;
-        for (let o = 0; o < 4; o++) {
-          r +=
-            amp * (1 - Math.abs(2 * vn2(x * f + o * 7.1, z * f - o * 3.3) - 1));
-          amp *= 0.5;
-          f *= 2.1;
-        }
-        return r;
-      };
-      const R0 = 700,
-        R1 = 1080,
-        NR = 50,
-        NA = 900;
-      const pos = new Float32Array((NR + 1) * NA * 3);
-      const uv = new Float32Array((NR + 1) * NA * 2);
-      for (let i = 0; i <= NR; i++) {
-        const r = R0 + ((R1 - R0) * i) / NR;
-        for (let j = 0; j < NA; j++) {
-          const th = (j / NA) * Math.PI * 2;
-          const x = centre.x + Math.cos(th) * r,
-            z = centre.z + Math.sin(th) * r;
-          // (Under the plain at the valley's edge; up to their full height
-          // by the first range's foot.)
-          // (Low: at their first height they stood as one green wall and
-          // hid the ranges behind.)
-          // (A low step up from the plain, all in front of the first range:
-          // reaching under it, high, they stood as one tall green slab with
-          // the range's own slopes breaking through.)
-          const rise = THREE.MathUtils.smoothstep(r, 860, 1040);
-          // (Higher here, lower there, as hills go: at one height all round,
-          // their top ran along the horizon as one even belt.)
-          // (Rolling all along, knolls added on top: the knolls multiplied
-          // in instead flattened the ground between them, and they stood as
-          // mesas on a plain.)
-          const knoll = vn2(x / 260 + 11, z / 260 - 5);
-          const y = -14 + rise * (10 + 12 * ridges(x, z) + 10 * knoll * knoll);
-          const k = i * NA + j;
-          pos.set([x, y, z], k * 3);
-          uv.set([x * 0.02, z * 0.02], k * 2);
-        }
-      }
-      const idx: number[] = [];
-      for (let i = 0; i < NR; i++)
-        for (let j = 0; j < NA; j++) {
-          const a0 = i * NA + j,
-            a1 = i * NA + ((j + 1) % NA),
-            b0 = a0 + NA,
-            b1 = a1 + NA;
-          idx.push(a0, a1, b0, a1, b1, b0);
-        }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-      g.setIndex(idx);
-      g.computeVertexNormals();
-      // (Darker by night than the ranges: nearer, less of the moonlit haze
-      // on them; at the ranges' own light they stood as a pale teal band.)
-      // (The haze even over them, top to foot: low as they are, at the
-      // ranges' low-lying haze their hollows went pale and their crests
-      // stayed dark, and they stood as mesas on a flat.)
-      // (And less of it than on the ranges, nearer as they are: at the
-      // ranges' share they stood pale, grey by day, a flat mist at dawn.)
-      const foothills = new THREE.Mesh(g, peakMat(grain0, 0.5, 400, 0.62, 0.5));
-      foothills.frustumCulled = false;
-      foothills.renderOrder = -0.5;
-      scene.add(foothills);
-      geometries.push(g);
-    }
-  }
+  buildMountains({
+    peaksGltf,
+    grain0,
+    srnd,
+    night,
+    dayU,
+    scene,
+    geometries,
+    materials,
+  });
 
   function layer(
     attrs: Record<string, [Float32Array, number]>,
@@ -907,554 +326,78 @@ export async function createChortenScene(
   const foot = feet[CHORTEN];
   solo.uSoloAt.value.copy(foot);
 
-  /* ── The chortens: 108.bt's ── */
-  const meshIn = (g: GLTF) => {
-    let mesh: THREE.Mesh | null = null;
-    g.scene.updateMatrixWorld(true);
-    g.scene.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) mesh = o as THREE.Mesh;
-    });
-    const m = mesh as unknown as THREE.Mesh;
-    return {
-      geo: m.geometry.clone().applyMatrix4(m.matrixWorld),
-      mat: m.material as THREE.MeshStandardMaterial,
-    };
-  };
-  const heroSrc = meshIn(heroGltf);
-  const nearSrc = meshIn(nearGltf);
-  const rowSrc = meshIn(rowGltf);
-  heroSrc.geo.computeBoundingBox();
-  const chortenBox = heroSrc.geo.boundingBox!;
-  const BASE_M = chortenBox.min.y;
-  const TALL_M = chortenBox.max.y - chortenBox.min.y;
-  for (const src of [heroSrc, nearSrc])
-    for (const t of [src.mat.map, src.mat.normalMap, src.mat.roughnessMap])
-      if (t && !textures.includes(t)) textures.push(t);
-  /* Something for the gold to reflect: a soft sky over dark ground, with a
-     warm glow low on one side, all within white (three's RoomEnvironment
-     runs far past it, for tone-mapped scenes, and blew the whitewash out on
-     a real GPU). On the materials themselves: a material's envMapIntensity
-     scales only its own envMap, not the scene's. */
-  const roomEnv = (() => {
-    const envScene = new THREE.Scene();
-    const sphere = new THREE.SphereGeometry(10, 32, 16);
-    const pos = sphere.getAttribute("position");
-    const col = new Float32Array(pos.count * 3);
-    const sky = new THREE.Color(0.22, 0.24, 0.34);
-    const horizon = new THREE.Color(0.42, 0.36, 0.32);
-    const ground = new THREE.Color(0.05, 0.05, 0.04);
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const t = pos.getY(i) / 10;
-      if (t >= 0) c.copy(horizon).lerp(sky, Math.pow(t, 0.6));
-      else c.copy(horizon).lerp(ground, Math.min(1, -t * 3));
-      c.toArray(col, i * 3);
-    }
-    sphere.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    envScene.add(
-      new THREE.Mesh(
-        sphere,
-        new THREE.MeshBasicMaterial({
-          vertexColors: true,
-          side: THREE.BackSide,
-        }),
-      ),
-    );
-    const glow = new THREE.Mesh(
-      new THREE.PlaneGeometry(8, 3),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.78, 0.52) }),
-    );
-    glow.position.set(0, 1.5, -9);
-    envScene.add(glow);
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const tex = pmrem.fromScene(envScene, 0.04).texture;
-    pmrem.dispose();
-    sphere.dispose();
-    return tex;
-  })();
-  textures.push(roomEnv);
-  // Its own material, with the build and the scene's finish added (CHORTEN_*).
-  const chortenMat = (from: THREE.MeshStandardMaterial = heroSrc.mat) => {
-    const m = from.clone();
-    m.envMap = roomEnv;
-    m.side = THREE.FrontSide;
-    m.envMapIntensity = 0.2;
-    const u = {
-      uRise: { value: 0 },
-      uBaseM: { value: BASE_M },
-      uTallM: { value: TALL_M },
-      uEdge: { value: hex(0xe2c788) },
-    };
-    m.userData.build = u.uRise;
-    m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, u, {
-        uHaze: night.uHaze,
-        uNight: night.uNight,
-        uFogNear: night.uFogNear,
-        uFogFar: night.uFogFar,
-        uShow: night.uShow,
-        uDay: dayU,
-      });
-      sh.vertexShader =
-        CHORTEN_VERT_HEAD +
-        sh.vertexShader
-          .replace(
-            "#include <begin_vertex>",
-            "#include <begin_vertex>\n  vHb = (position.y - uBaseM) / uTallM;\n  vBuild = clamp((uRise - aDelay * 0.65) / 0.35, 0.0, 1.0);",
-          )
-          .replace(
-            "#include <project_vertex>",
-            "#include <project_vertex>\n  vDepthC = -mvPosition.z;",
-          );
-      sh.fragmentShader =
-        CHORTEN_FRAG_HEAD +
-        sh.fragmentShader
-          .replace(
-            "void main() {",
-            "void main() {\n  if (vBuild <= 0.0 || vHb > vBuild * 1.02) discard;",
-          )
-          // (Where the surface turns faster than a pixel can show, the shine
-          // spread wider: the gold's fine rings, else, glint on and off from
-          // frame to frame as the camera moves, and the bloom makes each a
-          // flash. And far off, satin: there a whole course is a pixel, and
-          // any shine on it a twinkle.)
-          .replace(
-            "#include <lights_physical_fragment>",
-            "vec3 nDx = dFdx(normal), nDy = dFdy(normal);\n  roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + min(0.5 * (dot(nDx, nDx) + dot(nDy, nDy)), 0.3), 0.0, 1.0));\n  roughnessFactor = max(roughnessFactor, 0.85 * smoothstep(6.0, 25.0, vDepthC));\n  #include <lights_physical_fragment>",
-          )
-          .replace(
-            "#include <dithering_fragment>",
-            CHORTEN_FRAG_TAIL + "\n  #include <dithering_fragment>",
-          );
-    };
-    m.customProgramCacheKey = () => "gratitude-chorten";
-    return m;
-  };
-  // Placed on a foot, standing on its base, `height` tall, turned `turn`.
-  const chortenAt = (
-    at: THREE.Vector3,
-    height: number,
-    turn: number,
-    out: THREE.Matrix4,
-  ) => {
-    const k = height / TALL_M;
-    return out.compose(
-      new THREE.Vector3(at.x, at.y - BASE_M * k, at.z),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn),
-      new THREE.Vector3(k, k, k),
-    );
-  };
-
-  /* The other 107, in two weights: CHORTEN's nearest neighbours, which the
-     closing shot sees close, in 108.bt's own lighter chorten (made properly,
-     so its texture holds); the rest, small on screen, in the same mesh
-     simplified (scripts/chorten), whose texture tears along its seams close
-     up but not at their distance. */
-  const NEAR = small ? 1 : 3;
-  const m4 = new THREE.Matrix4();
-  const reach = Math.max(CHORTEN, feet.length - 1 - CHORTEN);
-  const rowOf = (
-    geo: THREE.BufferGeometry,
-    mat: THREE.MeshStandardMaterial,
-    near: boolean,
-  ) => {
-    const at: THREE.Vector3[] = [];
-    const delay: number[] = [];
-    feet.forEach((f, i) => {
-      const n = Math.abs(i - CHORTEN);
-      if (n === 0 || n <= NEAR !== near) return;
-      at.push(f);
-      delay.push((n - 1) / (reach - 1));
-    });
-    geo.setAttribute(
-      "aDelay",
-      new THREE.InstancedBufferAttribute(Float32Array.from(delay), 1),
-    );
-    const mesh = new THREE.InstancedMesh(geo, mat, at.length);
-    mesh.frustumCulled = false;
-    mesh.visible = false;
-    scene.add(mesh);
-    geometries.push(geo);
-    return { mesh, at };
-  };
-  const stupaMat = chortenMat();
-  const nearMat = chortenMat(nearSrc.mat);
-  materials.push(stupaMat, nearMat);
-  const rows = [
-    rowOf(nearSrc.geo, nearMat, true),
-    rowOf(rowSrc.geo, stupaMat, false),
-  ];
-  let rowHeight = -1;
-  const placeRow = (height: number) => {
-    if (Math.abs(height - rowHeight) < 1e-4) return;
-    rowHeight = height;
-    for (const r of rows) {
-      r.at.forEach((f, k) =>
-        r.mesh.setMatrixAt(k, chortenAt(f, height, 0, m4)),
-      );
-      r.mesh.instanceMatrix.needsUpdate = true;
-    }
-  };
-  placeRow(CHORTEN_H);
-
-  /* CHORTEN's own, at full detail: built course by course where its lights
-     stood, as the camera pulls back to the 108 and they go, turned as they
-     were. A touch smaller than their figure, so the two never fight. */
-  const heroMat = chortenMat();
-  heroSrc.geo.setAttribute(
-    "aDelay",
-    new THREE.InstancedBufferAttribute(new Float32Array(1), 1),
-  );
-  const hero1 = new THREE.InstancedMesh(heroSrc.geo, heroMat, 1);
-  hero1.frustumCulled = false;
-  hero1.visible = false;
-  scene.add(hero1);
-  geometries.push(heroSrc.geo);
-  materials.push(heroMat);
-
-  /* The chortens' light: they take the scene's own (set from KEYS each
-     frame): the key (moon, then the low sun), the sky's fill, and their own
-     site's four lamps. */
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1);
-  const fillLight = new THREE.HemisphereLight(0xffffff, 0x223322, 1);
-  scene.add(keyLight, keyLight.target, fillLight);
-
-  /* ── The 108 foundations, and the spotlights set into the ground ──
-     Before the raising each site was a square stone foundation with lights
-     fitted in the ground at its corners, shining up into the space where
-     the chorten would stand. The chortens then rise on these foundations. */
-  const BASE = R0 * WALK * 2.3; // a little wider than the chorten's own base
-  // Two laid courses, the lower sunk into the bank, the upper stepped in; its
-  // top where the chorten stands (scripts/fixtures/build_plinth.py).
-  const foundGeo = (plinthGltf.scene.getObjectByName("plinth") as THREE.Mesh)
-    .geometry;
-  const foundMat = new THREE.ShaderMaterial({
-    vertexShader: FOUND_VERT,
-    fragmentShader: FOUND_FRAG,
-    uniforms: {
-      ...night,
-      ...solo,
-      uRise: { value: 1 },
-      uGrow: { value: 1 },
-      uCol: { value: hex(0xb8ad98) },
-      uGlow: { value: 1 },
-      uStone: { value: grain0 },
-    },
+  const { m4, rows, hero1, heroMat, BASE_M, TALL_M, nearMat, stupaMat, placeRow, keyLight, fillLight, chortenAt } = buildChortens({
+    heroGltf,
+    nearGltf,
+    rowGltf,
+    renderer,
+    small,
+    textures,
+    hex,
+    night,
+    dayU,
+    feet,
+    CHORTEN,
+    CHORTEN_H,
+    scene,
+    geometries,
+    materials,
   });
-  const foundations = new THREE.InstancedMesh(foundGeo, foundMat, feet.length);
-  // Each foundation turned to follow the row, as they were laid along the bank.
-  const yaw = feet.map((_, i) => {
-    const a2 = feet[Math.max(0, i - 1)],
-      b2 = feet[Math.min(feet.length - 1, i + 1)];
-    return Math.atan2(-(b2.z - a2.z), b2.x - a2.x);
-  });
-  const turn = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  feet.forEach((f, i) => {
-    turn.setFromAxisAngle(up, yaw[i]);
-    foundations.setMatrixAt(i, m4.compose(f, turn, new THREE.Vector3(1, 1, 1)));
-  });
-  foundations.frustumCulled = false;
-  scene.add(foundations);
-  geometries.push(foundGeo);
-  materials.push(foundMat);
 
-  /* ── The trees and bushes ── (plants.bin's format: scripts/valley/bake_plants.py) */
-  // (Kept, to clear those among the gatherings once they are laid out.)
-  let plantAt: Float32Array | null = null;
-  let plantSize: THREE.InstancedBufferAttribute | null = null;
-  let plantKind: Float32Array | null = null;
-  {
-    for (const t of [plantGrain, plantNormal]) {
-      t.colorSpace = THREE.NoColorSpace;
-      t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    }
-    const view = new DataView(plantsBin);
-    const all = view.getUint32(0, true);
-    // (Half of them on a small screen, each a little larger.)
-    const keep = small ? 2 : 1;
-    const count = Math.ceil(all / keep);
-    const pos = new Float32Array(count * 3);
-    const size = new Float32Array(count);
-    const kind = new Float32Array(count);
-    const turn = new Float32Array(count);
-    const shadeA = new Float32Array(count);
-    const ridge = new Float32Array(count);
-    for (let i = 0, j = 0; i < all; i += keep, j++) {
-      const o = 4 + i * 12;
-      pos.set(
-        [
-          view.getInt16(o, true) / 20,
-          view.getInt16(o + 2, true) / 20,
-          view.getInt16(o + 4, true) / 20,
-        ],
-        j * 3,
-      );
-      size[j] = (view.getUint8(o + 6) / 20) * (small ? 1.2 : 1);
-      kind[j] = view.getUint8(o + 7);
-      turn[j] = view.getUint8(o + 8) / 255;
-      shadeA[j] = view.getUint8(o + 9) / 255;
-      ridge[j] = view.getInt8(o + 10) / 127;
-    }
-    const quad = new THREE.PlaneGeometry(1, 1).translate(0.5, 0.5, 0);
-    const g = new THREE.InstancedBufferGeometry();
-    g.index = quad.index;
-    g.setAttribute("position", quad.getAttribute("position"));
-    g.setAttribute("uv", quad.getAttribute("uv"));
-    g.setAttribute("aPos", new THREE.InstancedBufferAttribute(pos, 3));
-    plantAt = pos;
-    plantSize = new THREE.InstancedBufferAttribute(size, 1);
-    g.setAttribute("aSize", plantSize);
-    g.setAttribute("aKind", new THREE.InstancedBufferAttribute(kind, 1));
-    plantKind = kind;
-    g.setAttribute("aTurn", new THREE.InstancedBufferAttribute(turn, 1));
-    g.setAttribute("aShade", new THREE.InstancedBufferAttribute(shadeA, 1));
-    g.setAttribute("aRidge", new THREE.InstancedBufferAttribute(ridge, 1));
-    g.instanceCount = count;
-    quad.dispose();
-    const plantMat = new THREE.ShaderMaterial({
-      vertexShader: PLANT_VERT,
-      fragmentShader: PLANT_FRAG,
-      side: THREE.DoubleSide,
-      uniforms: {
-        ...night,
-        ...solo,
-        uDay: dayU,
-        uGrainMap: { value: plantGrain },
-        uNormalMap: { value: plantNormal },
-        uTime: shared.uTime,
-        uWind: windU,
-        // Each plant's height over its width, and the sheet's layout (plants.json).
-        uAspect: { value: new THREE.Vector4(1.044, 0.81, 1.062, 0.64) },
-        uViews: { value: 8 },
-        uRows: { value: 4 },
-      },
-    });
-    const plants = new THREE.Mesh(g, plantMat);
-    plants.frustumCulled = false;
-    scene.add(plants);
-    geometries.push(g);
-    materials.push(plantMat);
-    textures.push(plantGrain, plantNormal);
-  }
+  const { BASE, yaw, up, foundGeo, foundMat } = buildFoundations({
+    plinthGltf,
+    grain0,
+    feet,
+    m4,
+    hex,
+    night,
+    solo,
+    R0,
+    WALK,
+    scene,
+    geometries,
+    materials,
+  });
 
-  // Four spotlights set in the ground just outside the foundation, one past
-  // each of its four edges, each aimed in and up at where the chorten stands.
-  const AIM_H = CHORTEN_H * 0.55;
-  const OUT = BASE * 0.5 + 0.35; // from the centre, along each side
-  const beamGeo = new THREE.CylinderGeometry(0.38, 0.03, 1, 10, 1, true);
-  beamGeo.translate(0, 0.5, 0); // base at the lamp, length 1 along +y; scaled per beam
-  const beamMat = new THREE.ShaderMaterial({
-    vertexShader: BEAM_VERT,
-    fragmentShader: BEAM_FRAG,
-    uniforms: {
-      ...solo,
-      uAlpha: { value: 1 },
-      uH: { value: 1 },
-      uCol: { value: hex(0xfff4dc) },
-      uTime: shared.uTime,
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+  const { plantAt, plantSize, plantKind } = buildPlants({
+    plantsBin,
+    plantGrain,
+    plantNormal,
+    renderer,
+    small,
+    textures,
+    night,
+    solo,
+    dayU,
+    shared,
+    windU,
+    scene,
+    geometries,
+    materials,
   });
-  const beams = new THREE.InstancedMesh(beamGeo, beamMat, feet.length * 4);
-  // One off the middle of each of the four sides.
-  const corners: [number, number][] = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
-  const aimQ = new THREE.Quaternion();
-  const lamp = new THREE.Vector3();
-  const aimAt = new THREE.Vector3();
-  const dirV = new THREE.Vector3();
-  const scl = new THREE.Vector3();
-  const lampPos: number[] = [];
-  // Each fixture: where it stands on the ground, and the way its head points.
-  // (CHORTEN's four first, so that alone they can be drawn alone.)
-  const fixtures: { at: THREE.Vector3; dir: THREE.Vector3 }[] = [];
-  const slot = (i: number, k: number) =>
-    i === CHORTEN ? k : (i < CHORTEN ? i + 1 : i) * 4 + k;
-  // The fixture's tilt pivot above the ground, and its lens ahead of that
-  // along the head (as build_spotlight.py makes it).
-  const PIVOT = 0.085;
-  const FRONT = 0.07;
-  feet.forEach((f, i) => {
-    const c = Math.cos(yaw[i]),
-      sn = Math.sin(yaw[i]);
-    aimAt.set(f.x, f.y + AIM_H, f.z);
-    corners.forEach(([cx, cz], k) => {
-      const lx = cx * OUT,
-        lz = cz * OUT;
-      const ground = new THREE.Vector3(
-        f.x + c * lx + sn * lz,
-        0,
-        f.z - sn * lx + c * lz,
-      );
-      ground.y = groundAt(ground.x, ground.z);
-      lamp.copy(ground).y += PIVOT;
-      dirV.subVectors(aimAt, lamp).normalize();
-      fixtures[slot(i, k)] = { at: ground, dir: dirV.clone() };
-      // The beam and the lamp's glow from its lens.
-      lamp.addScaledVector(dirV, FRONT);
-      const len = aimAt.distanceTo(lamp); // reaching the centre
-      aimQ.setFromUnitVectors(up, dirV);
-      scl.set(1, len, 1);
-      beams.setMatrixAt(i * 4 + k, m4.compose(lamp, aimQ, scl));
-      lampPos.push(lamp.x, lamp.y, lamp.z);
-    });
-  });
-  // CHORTEN's own four lamps light its stone (they are its spotlights).
-  const siteLamps = [0, 1, 2, 3].map((k) => {
-    // (The beams' own white, and set in from the lamp toward the stone, so
-    // it lights the foundation and the chorten as the others' beams seem to,
-    // not its own fixture: right by it, it burned the yoke orange and this
-    // one site stood out from the 107.)
-    // (Out at the lamp and up at a beam's height, so its light falls evenly
-    // over the base: set in low by it, the nearest step took four times the
-    // rest and burnt white.)
-    const l = new THREE.PointLight(0xfff4dc, 0, 9, 2);
-    l.position.fromArray(lampPos, (CHORTEN * 4 + k) * 3).lerp(foot, 0.1).y =
-      foot.y + 1.4;
-    scene.add(l);
-    return l;
-  });
-  beams.frustumCulled = false;
-  beams.renderOrder = 3;
-  scene.add(beams);
-  geometries.push(beamGeo);
-  materials.push(beamMat);
 
-  // The lamps themselves: a bright point at each corner, visible from afar.
-  const lightsMat = (() => {
-    const pos = new Float32Array(lampPos);
-    const sd = new Float32Array(pos.length / 3);
-    for (let i = 0; i < sd.length; i++) sd[i] = rnd();
-    return layer(
-      { position: [pos, 3], aSeed: [sd, 1] },
-      LIGHT_VERT,
-      LIGHT_FRAG,
-      {
-        uSize: { value: 0.35 },
-        uMaxPx: { value: 30 * pr },
-        uMinPx: { value: 2.5 * pr },
-        ...solo,
-        uPulse: { value: 0 },
-        uCol: { value: hex(0xfff2d6) },
-        uCore: { value: hex(0xffffff) },
-      },
-    ).m;
-  })();
-
-  /* The fixtures themselves: a floodlight on a yoke, its base turned to the
-     chorten and its head tilted along the beam, the lens lit while the lamps
-     burn. Under uSolo only CHORTEN's own four are drawn (they come first). */
-  // (A dull, powder-coated finish: polished, each of the 432 heads, a pixel
-  // or two from afar, catches the sun and lets it go, a flash.)
-  const fixtureMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1c1e,
-    roughness: 0.85,
-    metalness: 0.15,
+  const { footHalf, contact, fixtures, lightsMat, beamMat, siteLamps, beams, fixtureParts, lensMat, lensCol } = buildLamps({
+    spotGltf,
+    foundGeo,
+    feet,
+    foot,
+    yaw,
+    up,
+    m4,
+    BASE,
+    rnd,
+    layer,
+    pr,
+    hex,
+    night,
+    solo,
+    shared,
+    CHORTEN,
+    CHORTEN_H,
+    scene,
+    geometries,
+    materials,
   });
-  const lensMat = new THREE.MeshBasicMaterial({
-    color: 0xffe2b0,
-    toneMapped: false,
-  });
-  const fixtureParts = (["base", "head", "lens"] as const).map((name) => {
-    const src = spotGltf.scene.getObjectByName(name) as THREE.Mesh;
-    const mesh = new THREE.InstancedMesh(
-      src.geometry,
-      name === "lens" ? lensMat : fixtureMat,
-      fixtures.length,
-    );
-    fixtures.forEach(({ at, dir }, n) => {
-      // Its tilt axis, level and square to the beam; the head's axis is +y.
-      const side = new THREE.Vector3().crossVectors(up, dir).normalize();
-      const along = name === "base" ? up : dir;
-      const fwd = new THREE.Vector3().crossVectors(side, along);
-      const rot = new THREE.Matrix4().makeBasis(side, along, fwd);
-      const pos = name === "base" ? at : at.clone().setY(at.y + PIVOT);
-      mesh.setMatrixAt(n, rot.setPosition(pos));
-    });
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    geometries.push(src.geometry);
-    return mesh;
-  });
-  materials.push(fixtureMat, lensMat);
-  const lensCol = new THREE.Color(0xffe2b0);
-
-  /* Where the foundations and their lamps meet the ground, its shade: soft
-     and dark at their edges, gone a little way out (CONTACT_*), laid over
-     the land and following it; under uSolo only CHORTEN's own. */
-  foundGeo.computeBoundingBox();
-  const footHalf = Math.max(
-    -foundGeo.boundingBox!.min.x,
-    foundGeo.boundingBox!.max.x,
-    -foundGeo.boundingBox!.min.z,
-    foundGeo.boundingBox!.max.z,
-  );
-  const contact = (() => {
-    const pos: number[] = [],
-      shade: number[] = [],
-      idx: number[] = [];
-    // A grid laid over the ground about (x, z), turned by `turn`: each point's
-    // shade from how far it is outside a square of half-side `half`.
-    const lay = (
-      x: number,
-      z: number,
-      turnBy: number,
-      half: number,
-      reach: number,
-      dark: number,
-      n: number,
-    ) => {
-      const c = Math.cos(turnBy),
-        sn = Math.sin(turnBy),
-        H = half + reach,
-        b = pos.length / 3;
-      for (let j = 0; j <= n; j++)
-        for (let i = 0; i <= n; i++) {
-          const lx = -H + (2 * H * i) / n,
-            lz = -H + (2 * H * j) / n;
-          const wx = x + c * lx + sn * lz,
-            wz = z - sn * lx + c * lz;
-          pos.push(wx, groundAt(wx, wz) + 0.012, wz);
-          const d = Math.max(Math.abs(lx) - half, Math.abs(lz) - half, 0);
-          shade.push(dark * (1 - THREE.MathUtils.smoothstep(d, 0, reach)));
-        }
-      for (let j = 0; j < n; j++)
-        for (let i = 0; i < n; i++) {
-          const a = b + j * (n + 1) + i;
-          idx.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
-        }
-    };
-    feet.forEach((f, i) => lay(f.x, f.z, yaw[i], footHalf, 0.9, 0.12, 12));
-    fixtures.forEach(({ at }) => lay(at.x, at.z, 0, 0.04, 0.14, 0.2, 4));
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("aShade", new THREE.Float32BufferAttribute(shade, 1));
-    g.setIndex(idx);
-    geometries.push(g);
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: CONTACT_VERT,
-      fragmentShader: CONTACT_FRAG,
-      uniforms: { ...solo, uShow: night.uShow },
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
-    });
-    materials.push(mat);
-    const mesh = new THREE.Mesh(g, mat);
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    return mesh;
-  })();
 
   /* The chortens' shadows (CSHADOW_*): each chorten's shape flattened along
      the light, drawn from above into a map of the row (the brightest where
@@ -2142,805 +1085,48 @@ export async function createChortenScene(
      story, the opening's far above them too. */
   const nearOnly: { mesh: THREE.Object3D; c: THREE.Vector3; reach: number }[] = [];
 
-  /* ── The meadow close by: blades, and 108.bt's dandelions ── (BLADE_*, FLOWER_*) */
-  {
-    // (Their own dice, so laying them moves nothing else.)
-    let bseed = 9173;
-    const brnd = () => {
-      bseed = (bseed * 16807) % 2147483647;
-      return (bseed - 1) / 2147483646;
-    };
-    // A tuft, a unit tall: blades from a small footprint, each tapering,
-    // leaning out and curving over as it rises, of uneven heights.
-    const tuft = (blades: number, broad = 1) => {
-      const pos: number[] = [],
-        h: number[] = [],
-        tone: number[] = [],
-        idx: number[] = [];
-      for (let b = 0; b < blades; b++) {
-        const a = brnd() * Math.PI * 2;
-        const r0 = Math.sqrt(brnd()) * 0.6;
-        const bx = Math.cos(a) * r0,
-          bz = Math.sin(a) * r0;
-        const lean = 0.15 + brnd() * 0.85;
-        const la = a + (brnd() - 0.5) * 1.4;
-        const tall = 0.3 + brnd() * brnd() * 0.7;
-        const wide = (0.02 + brnd() * 0.016) * broad;
-        // (Its flat face turned square to its lean, a little twisted.)
-        const fa = la + Math.PI / 2 + (brnd() - 0.5) * 0.8;
-        const fx = Math.cos(fa),
-          fz = Math.sin(fa);
-        const tn = brnd();
-        const base = pos.length / 3;
-        [0, 0.5, 1].forEach((t, i) => {
-          const cx = bx + Math.cos(la) * lean * t * t * tall;
-          const cz = bz + Math.sin(la) * lean * t * t * tall;
-          const cy = tall * (t - 0.3 * lean * t * t);
-          const w = wide * (1 - t * 0.6);
-          if (i < 2) {
-            pos.push(
-              cx - fx * w,
-              cy,
-              cz - fz * w,
-              cx + fx * w,
-              cy,
-              cz + fz * w,
-            );
-            h.push(t, t);
-            tone.push(tn, tn);
-          } else {
-            pos.push(cx, cy, cz);
-            h.push(1);
-            tone.push(tn);
-          }
-        });
-        idx.push(
-          base,
-          base + 1,
-          base + 2,
-          base + 1,
-          base + 3,
-          base + 2,
-          base + 2,
-          base + 3,
-          base + 4,
-        );
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      g.setAttribute("aH", new THREE.Float32BufferAttribute(h, 1));
-      g.setAttribute("aTone", new THREE.Float32BufferAttribute(tone, 1));
-      g.setIndex(idx);
-      geometries.push(g);
-      return g;
-    };
-    // 108.bt's dandelions: the yellow heads in their grass clumps
-    // (grass-patches.glb), without the grass. The clump's picture is read
-    // back (it comes compressed), and only the triangles drawing yellow are
-    // kept: the heads, stood where they stood in the clump, its root at y 0.
-    const dandelions = (name: string, height: number) => {
-      let src: THREE.Mesh | null = null;
-      grassGltf.scene.getObjectByName(name)?.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && !src) src = o as THREE.Mesh;
-      });
-      if (!src) return null;
-      const from = (src as THREE.Mesh).geometry as THREE.BufferGeometry;
-      const map = ((src as THREE.Mesh).material as THREE.MeshStandardMaterial)
-        .map;
-      if (!map) return null;
-      const N = 256;
-      const rt = new THREE.WebGLRenderTarget(N, N);
-      const card = new THREE.Mesh(
-        new THREE.PlaneGeometry(2, 2),
-        new THREE.ShaderMaterial({
-          uniforms: { uMap: { value: map } },
-          vertexShader:
-            "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
-          fragmentShader:
-            "uniform sampler2D uMap; varying vec2 vUv; void main() { gl_FragColor = texture2D(uMap, vUv); }",
-        }),
-      );
-      const px = new Uint8Array(N * N * 4);
-      renderer.setRenderTarget(rt);
-      renderer.render(card, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-      renderer.readRenderTargetPixels(rt, 0, 0, N, N, px);
-      renderer.setRenderTarget(null);
-      rt.dispose();
-      card.geometry.dispose();
-      (card.material as THREE.Material).dispose();
-      const yellow = (u: number, v: number) => {
-        const k =
-          (Math.min(N - 1, Math.max(0, Math.floor(v * N))) * N +
-            Math.min(N - 1, Math.max(0, Math.floor(u * N)))) *
-          4;
-        const [r, g, b, a] = [px[k], px[k + 1], px[k + 2], px[k + 3]];
-        return a > 100 && r > 40 && r > b * 2 && g > r * 0.35;
-      };
-      const P = from.getAttribute("position"),
-        U = from.getAttribute("uv");
-      let lo = Infinity,
-        hi = -Infinity;
-      for (let i = 0; i < P.count; i++) {
-        lo = Math.min(lo, P.getY(i));
-        hi = Math.max(hi, P.getY(i));
-      }
-      const pos: number[] = [],
-        uv: number[] = [];
-      const ix = from.index;
-      const tris = (ix ? ix.count : P.count) / 3;
-      for (let t = 0; t < tris; t++) {
-        const v = [0, 1, 2].map((c) => (ix ? ix.getX(t * 3 + c) : t * 3 + c));
-        const cu = v.reduce((a, i) => a + U.getX(i), 0) / 3,
-          cv = v.reduce((a, i) => a + U.getY(i), 0) / 3;
-        if (!yellow(cu, cv) && !v.some((i) => yellow(U.getX(i), U.getY(i))))
-          continue;
-        for (const i of v) {
-          pos.push(P.getX(i), P.getY(i) - lo, P.getZ(i));
-          uv.push(U.getX(i), U.getY(i));
-        }
-      }
-      if (!pos.length) return null;
-      // A stalk under each head: its triangles gathered by where they stand
-      // (a cell a fifth of the clump's height across), and from the
-      // ground up to the lowest of them, two thin crossed strips.
-      const stem: number[] = new Array(pos.length / 3).fill(0);
-      const cell = (hi - lo) / 5;
-      const heads = new Map<
-        string,
-        { x: number; z: number; y: number; n: number }
-      >();
-      for (let i = 0; i < pos.length; i += 9) {
-        const x = (pos[i] + pos[i + 3] + pos[i + 6]) / 3,
-          z = (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3;
-        const key = `${Math.round(x / cell)},${Math.round(z / cell)}`;
-        const hd = heads.get(key) ?? { x: 0, z: 0, y: Infinity, n: 0 };
-        hd.x += x;
-        hd.z += z;
-        hd.n++;
-        hd.y = Math.min(hd.y, pos[i + 1], pos[i + 4], pos[i + 7]);
-        heads.set(key, hd);
-      }
-      const sw = (hi - lo) * 0.004;
-      heads.forEach((hd) => {
-        const x = hd.x / hd.n,
-          z = hd.z / hd.n,
-          y = hd.y + sw;
-        for (const [dx, dz] of [
-          [sw, 0],
-          [0, sw],
-        ]) {
-          pos.push(
-            x - dx,
-            0,
-            z - dz,
-            x + dx,
-            0,
-            z + dz,
-            x + dx * 0.6,
-            y,
-            z + dz * 0.6,
-          );
-          pos.push(
-            x - dx,
-            0,
-            z - dz,
-            x + dx * 0.6,
-            y,
-            z + dz * 0.6,
-            x - dx * 0.6,
-            y,
-            z - dz * 0.6,
-          );
-          for (let k = 0; k < 6; k++) {
-            uv.push(0, 0);
-            stem.push(1);
-          }
-        }
-      });
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-      geo.setAttribute("aStem", new THREE.Float32BufferAttribute(stem, 1));
-      geometries.push(geo);
-      return { geo, map, top: hi - lo, scale: height / (hi - lo) };
-    };
-    // Round the one the camera comes to, thickest there and through the
-    // gathering behind, thinning out; not under anyone sitting, nor on the
-    // river's stone.
-    const sitting = seats.filter((st) => st.group === hero);
-    const R = 4.5;
-    const free = (x: number, z: number, clear: number) =>
-      z > stoneWest(x) + 1.5 &&
-      sitting.every(
-        (st) => Math.abs(st.x - x) > clear || Math.abs(st.z - z) > clear,
-      );
-    const place = (n: number, clear: number, rnd = brnd) => {
-      const out: [number, number][] = [];
-      for (let tries = 0; out.length < n && tries < n * 4; tries++) {
-        const r = R * Math.pow(rnd(), 0.75);
-        const a = rnd() * Math.PI * 2;
-        const x = one.x + Math.cos(a) * r,
-          z = one.z + Math.sin(a) * r * 1.3 + 1.2;
-        if (free(x, z, clear)) out.push([x, z]);
-      }
-      return out;
-    };
-    const fade = new THREE.Vector2(small ? 2.5 : 3, small ? 4 : 5);
-    const q = new THREE.Quaternion();
-    const yAxis = new THREE.Vector3(0, 1, 0);
-    const at = new THREE.Vector3();
-    const sc = new THREE.Vector3();
-    /* Each kind stood in patches, one mesh to a patch, each with its own
-       bounds: the camera's view takes in only some of them (the carpet lies
-       all round the close shot's eye, half of it behind), and those outside
-       it are not drawn at all. As one mesh, all of it was, always. (So 108.bt
-       draws its grass cards, in culled chunks.) Three by three over each
-       stand's spread: smaller, the site's broad tussocks came to thousands
-       of meshes, and the drawing of each cost more than culling saved. */
-    const CHUNKS = 3;
-    // (Shared corners: drawn from a list of separate triangles, every corner
-    // was worked out once for each triangle it belongs to.)
-    const indexed = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
-    const stand = (
-      geo: THREE.BufferGeometry,
-      mat: THREE.Material,
-      spots: [number, number][],
-      size: (x: number, z: number) => number,
-      rnd = brnd,
-    ) => {
-      if (!indexed.has(geo)) {
-        const g = geo.index ? geo : mergeVertices(geo);
-        if (g !== geo) geometries.push(g);
-        indexed.set(geo, g);
-      }
-      const shape = indexed.get(geo)!;
-      // (Every spot placed first, in order, so the dice fall as they did.)
-      const placed = spots.map(([x, z]) => {
-        const s = size(x, z);
-        at.set(x, groundAt(x, z) - bankSink(x, z) - 0.002, z);
-        q.setFromAxisAngle(yAxis, rnd() * Math.PI * 2);
-        sc.set(s, s * (0.8 + 0.4 * rnd()), s);
-        return m4.compose(at, q, sc).clone();
-      });
-      const patches = new Map<string, number[]>();
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const [x, z] of spots) {
-        x0 = Math.min(x0, x);
-        x1 = Math.max(x1, x);
-        z0 = Math.min(z0, z);
-        z1 = Math.max(z1, z);
-      }
-      const cw = (x1 - x0) / CHUNKS + 1e-6, cd = (z1 - z0) / CHUNKS + 1e-6;
-      spots.forEach(([x, z], k) => {
-        const key = `${Math.min(CHUNKS - 1, Math.floor((x - x0) / cw))},${Math.min(CHUNKS - 1, Math.floor((z - z0) / cd))}`;
-        const list = patches.get(key);
-        if (list) list.push(k);
-        else patches.set(key, [k]);
-      });
-      const fadeAt = (mat as THREE.ShaderMaterial).uniforms?.uFade?.value as THREE.Vector2 | undefined;
-      for (const list of patches.values()) {
-        const mesh = new THREE.InstancedMesh(shape, mat, list.length);
-        list.forEach((k, n) => mesh.setMatrixAt(n, placed[k]));
-        mesh.computeBoundingSphere();
-        // (A little over, for the breeze's sway and the pointer's push.)
-        mesh.boundingSphere!.radius += 0.5;
-        scene.add(mesh);
-        // (Its middle and spread; drawn while the camera is within its spread
-        // and the distance it sinks by.)
-        if (fadeAt) {
-          const c = new THREE.Vector3();
-          for (const k of list) {
-            c.x += spots[k][0] / list.length;
-            c.z += spots[k][1] / list.length;
-          }
-          let r = 0;
-          for (const k of list) r = Math.max(r, Math.hypot(spots[k][0] - c.x, spots[k][1] - c.z));
-          c.y = groundAt(c.x, c.z);
-          nearOnly.push({ mesh, c, reach: r + fadeAt.y + 2 });
-        }
-      }
-    };
-    // (The ground under it, seen from a little over it, as the close shot
-    // sees it.)
-    const closeGround = groundSnap(
-      one.x - 6.5,
-      one.z - 5.3,
-      one.x + 6.5,
-      one.z + 7.7,
-      1.5,
-      8,
-    );
-    // The close grass: blades made here (BLADE_*), thick with fine blades,
-    // so it reads as turf.
-    const bladeMat = new THREE.ShaderMaterial({
-      vertexShader: BLADE_VERT,
-      fragmentShader: BLADE_FRAG,
-      side: THREE.DoubleSide,
-      uniforms: {
-        ...night,
-        uTime: shared.uTime,
-        uWind: windU,
-        ...pushU,
-        uSway: { value: 0.009 },
-        uFade: { value: fade },
-        uRootTip: { value: new THREE.Vector4(0.85, 1.55, 0.85, 1.55) },
-        uRootFar: { value: new THREE.Vector2(10, 20) },
-        ...closeGround,
-      },
-    });
-    materials.push(bladeMat);
-    // (Several tufts, so no two neighbours are the same shape.)
-    const TUFTS = 4;
-    const before = bseed;
-    const tufts = Array.from({ length: TUFTS }, () =>
-      tuft(small ? 11 : 16, 0.7),
-    );
-    // In patches, as turf grows: thick, longer clumps, and between them
-    // thinner, shorter, trodden stretches (a lumpy field, under a metre).
-    const lush = (x: number, z: number) =>
-      THREE.MathUtils.smoothstep(
-        0.5 +
-          0.28 * Math.sin(x * 3.1 + Math.sin(z * 2.3) * 1.7) +
-          0.22 * Math.sin(z * 4.7 - x * 1.9 + 1.3) * Math.sin(x * 6.3 + 0.7),
-        0.25,
-        0.8,
-      );
-    const spots = place(small ? 14000 : 42000, 0.07).filter(
-      ([x, z]) => brnd() < 0.3 + 0.7 * lush(x, z),
-    );
-    tufts.forEach((g, t) =>
-      stand(
-        g,
-        bladeMat,
-        spots.filter((_, k) => k % TUFTS === t),
-        (x, z) => (0.024 + brnd() * 0.014) * (0.7 + 0.6 * lush(x, z)),
-      ),
-    );
-    // (The flowers' dice as they were before the turf grew thick and in
-    // patches, so they stand where they stood: as many throws as the even
-    // lawn took, nine to each of its tufts' blades and three to each spot.)
-    bseed = before;
-    for (let k = TUFTS * (small ? 7 : 10) * 9; k > 0; k--) brnd();
-    for (let k = place(small ? 10000 : 30000, 0.07).length * 3; k > 0; k--)
-      brnd();
-    // The dandelions, in drifts, as 108.bt's: thickest before the camera,
-    // which comes to rest just in front of the one it comes to, looking past
-    // them. (Each a whole clump's worth, a few heads together.)
-    const drift = (x: number, z: number) =>
-      0.5 +
-      0.3 * Math.sin(x * 1.7 + Math.sin(z * 1.3) * 1.5) +
-      0.2 * Math.sin(z * 2.9 - x * 0.8);
-    const blooms: [number, number][] = [];
-    const eye = { x: one.x + 0.25, z: one.z - 0.45 };
-    /* The dandelions round the one the camera comes to: an even carpet all
-       round, as thick a few units off as at the camera's feet, thinning
-       softly to none by seven and a half, wider than the close shot sees, so
-       no edge of it stands in the frame. (Heaped in a wedge before the
-       camera, then evened out over a wider wedge, they stood from a step
-       back as one dense patch, then were too thin to see: a unit is some
-       eighteen metres, and the close shot looks at a few square units.)
-       (Their own dice; the old ones still thrown, so all after stand where
-       they stood.) */
-    for (let k = (small ? 900 : 2800) * 3; k > 0; k--) brnd();
-    let rseed = 6151;
-    const rrnd = () => {
-      rseed = (rseed * 16807) % 2147483647;
-      return (rseed - 1) / 2147483646;
-    };
-    // (Fewer on a phone: each is some 580 triangles.)
-    for (let n = small ? 12000 : 60000; n > 0; n--) {
-      const d = 7.5 * Math.sqrt(rrnd());
-      const a = rrnd() * Math.PI * 2;
-      const x = eye.x + Math.cos(a) * d,
-        z = eye.z + Math.sin(a) * d;
-      // (A little uneven over it, never bare: no patches within the carpet.)
-      const keep =
-        (1 - THREE.MathUtils.smoothstep(d, 3.5, 7.5)) *
-        (0.65 + 0.35 * drift(x, z));
-      if (rrnd() < keep && free(x, z, 0.08)) blooms.push([x, z]);
-    }
-    // (At the heights the clumps stood at on 108.bt's meadow.)
-    const KINDS = [
-      dandelions("grass_near", 0.022),
-      dandelions("grass2_near", 0.032),
-    ];
-    // (Sinking into the grass from ten units off, past the carpet's edge.)
-    const sets: [[number, number][], THREE.Vector2, () => number][] = [
-      [blooms, new THREE.Vector2(10, 14), rrnd],
-    ];
-    sets.forEach(([spots, fadeAt, dice]) =>
-      KINDS.forEach((f, i) => {
-        if (!f) return;
-        const mat = new THREE.ShaderMaterial({
-          vertexShader: FLOWER_VERT,
-          fragmentShader: FLOWER_FRAG,
-          side: THREE.DoubleSide,
-          uniforms: {
-            ...night,
-            ...crowdMap,
-            uDay: dayU,
-            uTime: shared.uTime,
-            uWind: windU,
-            ...pushU,
-            uMap: { value: f.map },
-            uTop: { value: f.top },
-            uSway: { value: 0.007 },
-            uFade: { value: fadeAt },
-            uGain: { value: 0.8 },
-            uCut: { value: 0.5 },
-            uTint: { value: new THREE.Color(0.8, 0.92, 1.0) },
-          },
-        });
-        materials.push(mat);
-        stand(
-          f.geo,
-          mat,
-          spots.filter((_, j) => j % KINDS.length === i),
-          () => f.scale * (0.7 + 0.6 * dice()),
-          dice,
-        );
-      }),
-    );
+  buildMeadow({
+    grassGltf,
+    renderer,
+    small,
+    riverTex,
+    seats,
+    hero,
+    one,
+    bankSink,
+    bankPx,
+    m4,
+    nearOnly,
+    groundSnap,
+    allFeet,
+    foot,
+    feet,
+    yaw,
+    footHalf,
+    fixtures,
+    night,
+    shared,
+    windU,
+    pushU,
+    crowdMap,
+    dayU,
+    solo,
+    SITES,
+    CHORTEN_SITE,
+    scene,
+    geometries,
+    materials,
+  });
 
-    /* Round CHORTEN's site, where the lights come down and the 108 stand at
-       dawn. The camera is higher there, ten metres and more, so the grass
-       is the meadow's coarser tussocks and the dandelions' drifts, which
-       read from that far; none on a foundation, nor on the river's stone. */
-    // (The stone read from river.webp itself, its gravel and water (TERRAIN_FRAG's
-    // uRiverBox): rows from z -180 at the top, half a unit to a pixel.)
-    const RW = 2020,
-      RH = 510;
-    const rcv = document.createElement("canvas");
-    rcv.width = RW;
-    rcv.height = RH;
-    const rcx = rcv.getContext("2d", { willReadFrequently: true })!;
-    rcx.drawImage(riverTex.image as CanvasImageSource, 0, 0, RW, RH);
-    const rpx = rcx.getImageData(0, 0, RW, RH).data;
-    const onStone = (x: number, z: number) => {
-      const i = Math.floor(((x + 130) / 1010) * RW),
-        j = Math.floor(((z + 180) / 255) * RH);
-      if (i < 0 || i >= RW || j < 0 || j >= RH) return false;
-      const k = (j * RW + i) * 4;
-      if (rpx[k] + rpx[k + 1] > 60) return true;
-      // (Or where the bank's cut has begun to lower the ground, a little way
-      // out into the grass, past a tenth of a unit, at the lip: there the tussocks
-      // would stand in the air.)
-      const bi = Math.floor(((x + 130) / 1010) * bankPx.width),
-        bj = Math.floor(((z + 180) / 255) * bankPx.height);
-      const bk = (bj * bankPx.width + bi) * 4;
-      return bankPx.data[bk] >= 1;
-    };
-    const siteFree = (x: number, z: number) =>
-      !onStone(x, z) &&
-      !onStone(x, z + 1.2) &&
-      SITES.every(
-        ([fx, , fz]) => Math.abs(x - fx) > 1.55 || Math.abs(z - fz) > 1.55,
-      );
-    const along = allFeet[Math.min(allFeet.length - 1, CHORTEN_SITE + 10)]
-      .clone()
-      .sub(foot)
-      .setY(0)
-      .normalize();
-    const across = new THREE.Vector3(along.z, 0, -along.x);
-    // (From BACK upstream of the site to reach down the row; out across the
-    // meadow on the land side, and to the river's stone on the other.)
-    const BACK = 40;
-    // (The grass right up to the foundations' stone and round their lamps;
-    // and over the bank's lip, thinning out down its first fall, fewer and
-    // fewer tufts on the sand (by a hash of the spot, so the dice stay as
-    // they were), as the painted turf does (TERRAIN_FRAG's edgeT).)
-    const grassFree = (x: number, z: number) => {
-      const sk = bankSink(x, z);
-      if (sk > 0.22) return false;
-      if (sk > 0.01) {
-        const h = Math.abs(Math.sin(x * 127.1 + z * 311.7) * 43758.5453) % 1;
-        if (h < THREE.MathUtils.smoothstep(sk, 0.01, 0.22) * 1.05) return false;
-      }
-      for (let i = 0; i < feet.length; i++) {
-        const dx = x - feet[i].x,
-          dz = z - feet[i].z;
-        if (Math.abs(dx) > 2 || Math.abs(dz) > 2) continue;
-        const c = Math.cos(yaw[i]),
-          sn = Math.sin(yaw[i]);
-        if (
-          Math.abs(c * dx - sn * dz) < footHalf + 0.03 &&
-          Math.abs(sn * dx + c * dz) < footHalf + 0.03
-        )
-          return false;
-        return fixtures.every(
-          ({ at }) => Math.hypot(at.x - x, at.z - z) > 0.07,
-        );
-      }
-      return true;
-    };
-    const sitePlace = (
-      n: number,
-      reach: number,
-      wide: number,
-      rnd = brnd,
-      free = siteFree,
-    ) => {
-      const out: [number, number][] = [];
-      for (let tries = 0; out.length < n && tries < n * 3; tries++) {
-        const s = -BACK + (reach + BACK) * rnd(),
-          t = -wide * 1.8 + wide * 5 * rnd();
-        const x = foot.x + along.x * s + across.x * t,
-          z = foot.z + along.z * s + across.z * t;
-        // (Thinning out toward its edges, so it ends in no line; the river's
-        // side ends at the stone.)
-        const edge =
-          THREE.MathUtils.smoothstep(wide * 3.2 - t, 0, wide * 1.2) *
-          THREE.MathUtils.smoothstep(reach - s, 0, reach * 0.3) *
-          THREE.MathUtils.smoothstep(s + BACK, 0, 10);
-        if (rnd() < edge && free(x, z)) out.push([x, z]);
-      }
-      return out;
-    };
-    const endX = foot.x - along.x * 7.5 - across.x * 3.6,
-      endZ = foot.z - along.z * 7.5 - across.z * 3.6;
-    // The grass there: tussocks of broad blades (from that far a fine one is
-    // under a pixel), grown out of the ground in its colour, as the close
-    // shot's are, from a picture of the site's ground taken from about the
-    // camera's height there; on their own dice.
-    {
-      const corners = [-BACK, 34].flatMap((sAt) =>
-        [-21.6, 38.4].map((tAt) => [
-          foot.x + along.x * sAt + across.x * tAt,
-          foot.z + along.z * sAt + across.z * tAt,
-        ]),
-      );
-      const xs = corners.map(([x]) => x),
-        zs = corners.map(([, z]) => z);
-      const siteGround = groundSnap(
-        Math.min(...xs),
-        Math.min(...zs),
-        Math.max(...xs),
-        Math.max(...zs),
-        15,
-        40,
-      );
-      let tseed = 2207;
-      const trnd = () => {
-        tseed = (tseed * 16807) % 2147483647;
-        return (tseed - 1) / 2147483646;
-      };
-      const tussockMat = new THREE.ShaderMaterial({
-        vertexShader: BLADE_VERT,
-        fragmentShader: BLADE_FRAG,
-        side: THREE.DoubleSide,
-        uniforms: {
-          ...night,
-          uTime: shared.uTime,
-          uWind: windU,
-          ...pushU,
-          uSway: { value: 0.028 },
-          uFade: { value: new THREE.Vector2(35, 55) },
-          uRootTip: { value: new THREE.Vector4(0.88, 1.45, 0.7, 2.0) },
-          uRootFar: { value: new THREE.Vector2(8, 30) },
-          ...siteGround,
-        },
-      });
-      materials.push(tussockMat);
-      const keep = bseed;
-      bseed = 7741;
-      const tussocks = Array.from({ length: TUFTS }, () =>
-        tuft(small ? 8 : 12, 2.2),
-      );
-      bseed = keep;
-      const tSpots = sitePlace(small ? 10000 : 30000, 34, 12, trnd, grassFree);
-      tussocks.forEach((g, t) =>
-        stand(
-          g,
-          tussockMat,
-          tSpots.filter((_, k) => k % TUFTS === t),
-          () => 0.08 + trnd() * 0.06,
-          trnd,
-        ),
-      );
-      // Thick where the camera looks down on them: round the site, where the
-      // lights come down, and before the end's eye down the row (endX, endZ),
-      // thinning with distance from them; an unmown meadow, taller.
-      const lush: [number, number][] = [];
-      for (
-        let tries = 0;
-        lush.length < (small ? 12000 : 40000) && tries < 400000;
-        tries++
-      ) {
-        const [cx, cz] =
-          trnd() < 0.5
-            ? [foot.x, foot.z]
-            : [endX + along.x * 14, endZ + along.z * 14];
-        const r = 22 * Math.pow(trnd(), 0.7),
-          a = trnd() * Math.PI * 2;
-        const x = cx + Math.cos(a) * r,
-          z = cz + Math.sin(a) * r;
-        if (grassFree(x, z)) lush.push([x, z]);
-      }
-      bseed = 9931;
-      const tall = Array.from({ length: TUFTS }, () => tuft(8, 2.2));
-      bseed = keep;
-      tall.forEach((g, t) =>
-        stand(
-          g,
-          tussockMat,
-          lush.filter((_, k) => k % TUFTS === t),
-          () => 0.11 + trnd() * 0.08,
-          trnd,
-        ),
-      );
-    }
-    // (The dandelions' dice as they were when the site's tussocks drew on
-    // them: their spots first, then nine to each of their tufts' blades and
-    // three to each spot.)
-    const was = sitePlace(small ? 6000 : 16000, 34, 12).length;
-    for (let k = TUFTS * (small ? 8 : 12) * 9 + was * 3; k > 0; k--) brnd();
-    // The dandelions there: from that far a head is a pixel or two, so
-    // each is drawn as a dot of its yellow (SPECK_*), in clusters, gathered
-    // in broad drifts with bare meadow between, as they grow.
-    const specks: number[] = [];
-    const shade: number[] = [];
-    sitePlace(small ? 4500 : 12000, 130, 14)
-      // (Fewer far off down the row from where the camera stands at the end,
-      // endEye: 7.5 back along the row from CHORTEN, 3.6 out toward the water.)
-      .filter(([x, z]) => {
-        // (And fewer up the slope, far out from the row on the land side.)
-        const out = (x - foot.x) * across.x + (z - foot.z) * across.z;
-        // (The end looks down the row: far, there, is downstream.)
-        const far = THREE.MathUtils.smoothstep(
-          (x - endX) * along.x + (z - endZ) * along.z,
-          14,
-          55,
-        );
-        const inDrift = THREE.MathUtils.smoothstep(
-          drift(x * 0.35, z * 0.35),
-          0.52,
-          0.78,
-        );
-        return (
-          brnd() <
-          (0.04 + 0.96 * inDrift) *
-            (1 - 0.7 * far) *
-            (1 - 0.65 * THREE.MathUtils.smoothstep(out, 12, 35))
-        );
-      })
-      .forEach(([cx, cz]) => {
-        for (let i = 2 + Math.floor(brnd() * 5); i > 0; i--) {
-          const x = cx + (brnd() - 0.5) * 0.6,
-            z = cz + (brnd() - 0.5) * 0.6;
-          if (!siteFree(x, z)) continue;
-          // (Held up on their stalks over the tussocks, as dandelions are.)
-          specks.push(x, groundAt(x, z) + 0.12 + brnd() * 0.05, z);
-          shade.push(brnd());
-        }
-      });
-    const speckGeo = new THREE.BufferGeometry();
-    speckGeo.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(specks, 3),
-    );
-    speckGeo.setAttribute("aSeed", new THREE.Float32BufferAttribute(shade, 1));
-    geometries.push(speckGeo);
-    const speckMat = new THREE.ShaderMaterial({
-      vertexShader: SPECK_VERT,
-      fragmentShader: SPECK_FRAG,
-      transparent: true,
-      uniforms: {
-        ...night,
-        uDay: dayU,
-        uScale: shared.uScale,
-        uFade: { value: new THREE.Vector2(70, 110) },
-        uSolo: solo.uSolo,
-      },
-    });
-    materials.push(speckMat);
-    const speckPts = new THREE.Points(speckGeo, speckMat);
-    speckPts.frustumCulled = false;
-    scene.add(speckPts);
-  }
-
-  /* ── Low mist over the valley floor ── (MISTLAYER_*)
-     A layer of it lying a couple of units over the floor, draped over the
-     land smoothed broad (so it follows the valley down, and not each hill),
-     thickest where the ground beneath lies furthest under it, thinning to
-     nothing up the hillsides, so the hills rise out of it. Seen only from
-     above it and off in the distance: a pale band where the far floor
-     meets the hills and the ranges behind. */
-  {
-    const X0 = 60,
-      X1 = 640,
-      Z0 = -180,
-      Z1 = 140,
-      STEP = 4;
-    const nx = Math.round((X1 - X0) / STEP) + 1,
-      nz = Math.round((Z1 - Z0) / STEP) + 1;
-    const ground = new Float32Array(nx * nz);
-    for (let i = 0; i < nx; i++)
-      for (let j = 0; j < nz; j++)
-        ground[j * nx + i] = groundAt(X0 + i * STEP, Z0 + j * STEP);
-    // The land smoothed broad: a box blur, twice, 9 cells (36 units) across.
-    const blur = (src: Float32Array) => {
-      const out = new Float32Array(src.length);
-      const R = 4;
-      for (let j = 0; j < nz; j++)
-        for (let i = 0; i < nx; i++) {
-          let s = 0,
-            n = 0;
-          for (let d = -R; d <= R; d++) {
-            const ii = Math.min(nx - 1, Math.max(0, i + d));
-            s += src[j * nx + ii];
-            n++;
-          }
-          out[j * nx + i] = s / n;
-        }
-      const out2 = new Float32Array(src.length);
-      for (let j = 0; j < nz; j++)
-        for (let i = 0; i < nx; i++) {
-          let s = 0,
-            n = 0;
-          for (let d = -R; d <= R; d++) {
-            const jj = Math.min(nz - 1, Math.max(0, j + d));
-            s += out[jj * nx + i];
-            n++;
-          }
-          out2[j * nx + i] = s / n;
-        }
-      return out2;
-    };
-    let broad = blur(ground);
-    broad = blur(broad);
-    // (Its floor: the smoothed land, but never above the land's own low
-    // ground round it, so on a hill it lies at the foot, not over the top.)
-    const LIFT = 2.4;
-    const geo = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, nx - 1, nz - 1);
-    geo.rotateX(-Math.PI / 2);
-    geo.translate((X0 + X1) / 2, 0, (Z0 + Z1) / 2);
-    const pos = geo.getAttribute("position");
-    const under = new Float32Array(pos.count);
-    for (let k = 0; k < pos.count; k++) {
-      const i = Math.round((pos.getX(k) - X0) / STEP),
-        j = Math.round((pos.getZ(k) - Z0) / STEP);
-      const y = Math.min(broad[j * nx + i], ground[j * nx + i] + 6) + LIFT;
-      pos.setY(k, y);
-      // (Thinning out toward the edges of the land it knows, so it ends in no line.)
-      const edge = Math.min(
-        pos.getX(k) - X0,
-        X1 - pos.getX(k),
-        pos.getZ(k) - Z0,
-        Z1 - pos.getZ(k),
-      );
-      // (Lighter round the river's head, where it leaves the gorge and the
-      // row begins: the opening comes close over it, and there it hung heavy.)
-      const head = Math.hypot(
-        pos.getX(k) - FEET[0][0] + 10,
-        pos.getZ(k) - FEET[0][2] - 8,
-      );
-      under[k] =
-        (y - ground[j * nx + i]) *
-        THREE.MathUtils.smoothstep(edge, 0, 50) *
-        THREE.MathUtils.lerp(0.4, 1, THREE.MathUtils.smoothstep(head, 70, 180));
-    }
-    geo.setAttribute("aUnder", new THREE.BufferAttribute(under, 1));
-    geometries.push(geo);
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: MISTLAYER_VERT,
-      fragmentShader: MISTLAYER_FRAG,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      uniforms: {
-        ...night,
-        uDay: dayU,
-        uTime: shared.uTime,
-        uSolo: solo.uSolo,
-        uAmt: { value: 0.45 },
-      },
-    });
-    materials.push(mat);
-    const layerMesh = new THREE.Mesh(geo, mat);
-    layerMesh.renderOrder = 1;
-    layerMesh.frustumCulled = false;
-    scene.add(layerMesh);
-  }
+  buildMist({
+    night,
+    dayU,
+    shared,
+    solo,
+    scene,
+    geometries,
+    materials,
+  });
 
   /* The mandala the lights make in the sky: above the gathering, a little
      behind its front row, so the first light rises straight up out of the
@@ -3643,142 +1829,16 @@ export async function createChortenScene(
       .multiplyScalar(Math.cos(0.3))
       .setY(Math.sin(0.3));
   }
-  /* The trees' and bushes' shadows by day: each a soft, tapering shape on
-     the ground cast away from the noon sun (noonSun), as long as its height
-     and the sun's low angle make it, laid over the ground's own slope (its
-     corners set on the land) so it neither floats nor sinks on a hillside.
-     (The trees are pictures turned to the eye, and cast none of their own;
-     at noon they stood on the meadow unanchored.) Made once; two triangles
-     each; faded in with the day. Those cleared from among the gatherings
-     (size 0) cast none. */
-  const treeShadowMat = new THREE.ShaderMaterial({
-    vertexShader: "attribute vec2 aUv; attribute float aW; varying vec2 vUv; varying float vW; void main() { vUv = aUv; vW = aW; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-    fragmentShader: `
-      uniform float uAmt;
-      varying vec2 vUv;
-      varying float vW;
-      void main() {
-        // (Across: -1..1; along: 0 at the foot, 1 at the crown's far end.)
-        float along = vUv.y;
-        // The crown's shadow, rounder and darker toward the far end, the
-        // trunk's a thin line from the foot.
-        float crown = 1.0 - smoothstep(0.55, 1.0, length(vec2(vUv.x, (along - 0.62) / 0.42)));
-        float trunk = (1.0 - smoothstep(0.06, 0.14, abs(vUv.x))) * smoothstep(0.0, 0.05, along) * (1.0 - smoothstep(0.3, 0.45, along));
-        float a = max(crown, trunk * 0.7) * uAmt * vW;
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(0.0, 0.02, 0.0, a);
-      }`,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    uniforms: { uAmt: { value: 0 } },
+  const { treeShadowMat, treeShadows, treeNightMat, treeNightShadows, contactMat, treeContact } = buildTreeShade({
+    plantAt,
+    plantSize,
+    plantKind,
+    noonSun,
+    nightLight,
+    scene,
+    geometries,
+    materials,
   });
-  materials.push(treeShadowMat);
-  // (By night as well, fainter and softer, cast from the moonlight the
-  // land is shaded by (nightLight), so they agree with the hills' own shade.)
-  const treeNightMat = treeShadowMat.clone();
-  materials.push(treeNightMat);
-  const buildTreeShadows = (light: THREE.Vector3, mat: THREE.ShaderMaterial) => {
-    if (!plantAt || !plantSize || !plantKind) return null;
-    const aspect = [1.044, 0.81, 1.062, 0.64];
-    const sun = light.clone();
-    const dir = new THREE.Vector2(-sun.x, -sun.z).normalize();
-    const side = new THREE.Vector2(-dir.y, dir.x);
-    const slope = sun.y / Math.hypot(sun.x, sun.z); // rise over run
-    const pos: number[] = [], uv: number[] = [], w: number[] = [], idx: number[] = [];
-    const sizes = plantSize.array as Float32Array;
-    for (let i = 0, n = 0; i < sizes.length; i++) {
-      const sz = sizes[i];
-      if (sz <= 0) continue;
-      const x = plantAt[i * 3], z = plantAt[i * 3 + 2];
-      const h = sz * aspect[Math.round(plantKind[i])] ;
-      const len = Math.min(h / slope, h * 2.6);
-      const half = sz * 0.42;
-      // (In short lengths, each set on the land, so over a rounded hill it
-      // bends with the ground: one flat piece cut straight across it.)
-      const SEG = 6;
-      const b = n * (SEG + 1) * 2;
-      for (let k = 0; k <= SEG; k++) {
-        const v = k / SEG;
-        const wAt = half * (0.35 + 0.65 * Math.min(1, v / 0.6));
-        for (const sgn of [-1, 1]) {
-          const cx = x + side.x * sgn * wAt + dir.x * len * v,
-            cz = z + side.y * sgn * wAt + dir.y * len * v;
-          pos.push(cx, groundAt(cx, cz) + 0.006, cz);
-          uv.push(sgn, v);
-          w.push(Math.round(plantKind[i]) === 3 ? 0.6 : 1);
-        }
-        if (k < SEG) {
-          const a = b + k * 2;
-          idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-        }
-      }
-      n++;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute("aUv", new THREE.Float32BufferAttribute(uv, 2));
-    geo.setAttribute("aW", new THREE.Float32BufferAttribute(w, 1));
-    geo.setIndex(idx);
-    geometries.push(geo);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 1;
-    scene.add(mesh);
-    return mesh;
-  };
-  /* And where each meets the ground, by day and night alike, a small soft
-     dark ring round its foot: the earth under a tree's spread, out of the
-     sky's light. (The long shadows above fall away from it; without this
-     the foot still stood on a lit hill.) */
-  const contactMat = new THREE.ShaderMaterial({
-    vertexShader: "attribute float aR; varying float vR; void main() { vR = aR; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-    fragmentShader: "uniform float uAmt; varying float vR; void main() { float a = (1.0 - smoothstep(0.1, 1.0, vR)) * uAmt; if (a < 0.004) discard; gl_FragColor = vec4(0.0, 0.02, 0.0, a); }",
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    uniforms: { uAmt: { value: 0 } },
-  });
-  materials.push(contactMat);
-  const treeContact = (() => {
-    if (!plantAt || !plantSize || !plantKind) return null;
-    const pos: number[] = [], rr: number[] = [], idx: number[] = [];
-    const sizes = plantSize.array as Float32Array;
-    const RIM = 10;
-    for (let i = 0, n = 0; i < sizes.length; i++) {
-      const sz = sizes[i];
-      if (sz <= 0) continue;
-      const x = plantAt[i * 3], z = plantAt[i * 3 + 2];
-      const rad = sz * (Math.round(plantKind[i]) === 3 ? 0.55 : 0.5);
-      const b = n * (RIM + 1);
-      pos.push(x, groundAt(x, z) + 0.006, z);
-      rr.push(0);
-      for (let k = 0; k < RIM; k++) {
-        const a = (k / RIM) * Math.PI * 2;
-        const cx = x + Math.cos(a) * rad, cz = z + Math.sin(a) * rad;
-        pos.push(cx, groundAt(cx, cz) + 0.006, cz);
-        rr.push(1);
-        idx.push(b, b + 1 + k, b + 1 + ((k + 1) % RIM));
-      }
-      n++;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute("aR", new THREE.Float32BufferAttribute(rr, 1));
-    geo.setIndex(idx);
-    geometries.push(geo);
-    const mesh = new THREE.Mesh(geo, contactMat);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 1;
-    scene.add(mesh);
-    return mesh;
-  })();
-  const treeShadows = buildTreeShadows(noonSun, treeShadowMat);
-  const treeNightShadows = buildTreeShadows(nightLight, treeNightMat);
   // On a tall, narrow screen, aimed nearer it, so it stays in the picture.
   const endAtNarrow = foot
     .clone()
