@@ -5,6 +5,13 @@
 //    `time` (grain, wind, sky, the mandala's turn) is then exactly settle × 1/24 s per shot,
 //    and the quality governor never sees a frame time, so it never changes the sharpness.
 //  - Math.random is seeded (leaves, pollen, ripples).
+//  - The cookie choice is set in localStorage before load ("denied"), so the notice never
+//    shows and analytics never load: Chrome composited its soft shadow over the canvas a
+//    level brighter or darker from run to run.
+//  - The falling leaves are hidden (their material's visible off, through the dev hook
+//    window.__grScene, from the first frame drawn, before any shot): they draw from the
+//    page-wide Math.random, which the dev runtime also draws from a varying number of
+//    times, so they fell in different places run to run. Everything else is still drawn.
 //  - PNG output, so nothing is lost to JPEG.
 // Assets still load on real time (fetch, workers, decoding) during --wait.
 //
@@ -43,6 +50,10 @@ await page.addInitScript(() => {
     s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0;
     return s / 4294967296;
   };
+  // The cookie notice's key and its "denied" value (components/ui/CookieConsent.tsx).
+  try {
+    localStorage.setItem("p108_cookie_consent", "denied");
+  } catch {}
 });
 await page.clock.install({ time: new Date("2026-11-01T03:00:00Z") });
 await page.clock.pauseAt(new Date("2026-11-01T03:00:01Z"));
@@ -56,9 +67,27 @@ for (const [chapter, p] of points) {
     const c = document.querySelector(`[data-ch="${ch}"]`);
     return c.offsetTop + (c.offsetHeight - innerHeight) * at;
   }, [chapter, p]);
-  await page.evaluate(([top, n]) => {
-    for (let i = 0; i < n; i++) window.__grFrame(top, 1 / 24);
+  const hid = await page.evaluate(([top, n]) => {
+    // The leaves: the scene's one instanced ShapeGeometry. __grScene is set by the first
+    // frame drawn, so they are hidden after this point's first frame, long before its shot.
+    const hide = () => {
+      if (window.__grLeavesHidden) return true;
+      const sc = window.__grScene?.scene;
+      if (!sc) return false;
+      const found = [];
+      sc.traverse((o) => { if (o.isInstancedMesh && o.geometry?.type === "ShapeGeometry") found.push(o); });
+      if (found.length !== 1) throw new Error(`expected one leaves mesh, found ${found.length}`);
+      found[0].material.visible = false;
+      window.__grLeavesHidden = true;
+      return true;
+    };
+    for (let i = 0; i < n; i++) {
+      window.__grFrame(top, 1 / 24);
+      hide();
+    }
+    return hide();
   }, [y, settle]);
+  if (!hid) throw new Error("window.__grScene not set: is this the dev server?");
   const name = `${tag}-${chapter}-${p}.png`;
   await page.screenshot({ path: join(out, name), type: "png" });
   console.log(join(out, name));
