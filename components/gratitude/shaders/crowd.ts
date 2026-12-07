@@ -2,6 +2,7 @@
    Moved verbatim from chortenScene.ts; joined there into the scene's materials. */
 
 import { DOT, SOLO, LIT } from "./shared";
+import { JOINF, FL, PAN } from "../lights/timing";
 
 /* Small flowers in that grass: specks of gold, dim under the moon; and a few
    fireflies over the crowd's grass, drifting, each in its own slow flicker. */
@@ -228,10 +229,10 @@ varying float vAmber;
 // Of each light's way down (e): drawn in to the mandala's centre (to JOINF),
 // out along the river of light to the foundation (to FL), then wound up the
 // chorten's own surface.
-const float JOINF = 0.18;
-const float FL = 0.7;
+const float JOINF = ${JOINF};
+const float FL = ${FL};
 // Of uGather, the camera's move round to the person's side before any rise.
-const float PAN = 0.07;
+const float PAN = ${PAN};
 void main() {
   /* Each light goes up by its distance from the first (aOrder: 0 the one orb
      the camera watches, 1 the furthest), so that one rises alone to the
