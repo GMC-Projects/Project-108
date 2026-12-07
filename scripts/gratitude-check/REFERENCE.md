@@ -25,6 +25,8 @@ Points per frame (desktop): 26,896; 62,896 during the raise. iPhone 15 emulation
 
 \* The lens blur at close 0.5 runs only while the quality governor is above 0.65 (`bokeh.enabled = lens > 0.01 && quality > 0.65` in `chortenScene.ts`), and its depth pass redraws the scene. So draws, triangles and points there follow the governor: 133 draws and 54,592 points with the lens on (this run), 91–107 draws and about 29,800 points with it off (Audit A and the battery run). Every other point's counts are identical run to run.
 
+At lights 0.5 and explore 0.5 the governor's pixel ratio varies between runs of the same code, from 1.5 to 1.75 (step 1d: HEAD gave 1.75, 1.71 and 1.71; the moved code gave 1.75, 1.5 and 1.5). The governor follows real frame times, so compare draws and triangles there, not pixel ratio, until step 4b replaces the governor.
+
 | Download and start | Desktop | iPhone 15 |
 |---|---|---|
 | Total | 16.11 MB | 13.10 MB |
