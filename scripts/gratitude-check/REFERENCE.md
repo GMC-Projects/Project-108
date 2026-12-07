@@ -9,9 +9,9 @@ Compare each build step against these numbers, taken the same way. Desktop frame
 | Point | Desktop avg ms | Desktop p95 ms | Desktop draws | Desktop tris | Desktop pixel ratio | iPhone 15 draws | iPhone 15 tris |
 |---|---|---|---|---|---|---|---|
 | open 0.5 | 19.3 | 33.4 | 54 | 3.24 M | 1.5 | 54 | 1.71 M |
-| timeline 0.5 | 22.5 | 33.4 | 66 | 12.51 M | 1.5 | 66 | 3.69 M |
-| close 0.5 | 18.4 | 33.3 | 133 * | 15.23 M * | 1.5 | 130 | 6.55 M |
-| raise 0.1 | 19.4 | 33.4 | 93 | 9.54 M | 1.5 | 85 | 3.69 M |
+| timeline 0.5 | 22.5 | 33.4 | 66 | 12.62 M † | 1.5 | 66 | 3.69 M † |
+| close 0.5 | 18.4 | 33.3 | 133 * | 15.29 M * † | 1.5 | 130 | 6.56 M † |
+| raise 0.1 | 19.4 | 33.4 | 93 | 9.58 M † | 1.5 | 85 | 3.69 M † |
 | raise 0.5 | 18.7 | 33.3 | 61 | 4.99 M | 1.5 | 59 | 2.98 M |
 | raise 0.8 | 22.3 | 33.4 | 85 | 5.77 M | 1.5 | 67 | 3.03 M |
 | raise 0.95 | 16.7 | 16.8 | 107 | 3.79 M | 1.5 | 97 | 1.32 M |
@@ -24,6 +24,8 @@ Compare each build step against these numbers, taken the same way. Desktop frame
 Points per frame (desktop): 26,896; 62,896 during the raise. iPhone 15 emulation holds 16.7 ms at pixel ratio 2 everywhere, which says nothing about a real phone (see PHONE.md).
 
 \* The lens blur at close 0.5 runs only while the quality governor is above 0.65 (`bokeh.enabled = lens > 0.01 && quality > 0.65` in `chortenScene.ts`), and its depth pass redraws the scene. So draws, triangles and points there follow the governor: 133 draws and 54,592 points with the lens on (this run), 91–107 draws and about 29,800 points with it off (Audit A and the battery run). Every other point's counts are identical run to run.
+
+† Updated for three.js 0.186 (7 December 2026, commit a6e567e). three 0.186's KTX2Loader picks ETC2 rather than BC7 for our KTX2 textures on a GPU that offers both, as Chrome on a Mac does (0.169 had a bug in its priority order). The dandelion heads in `world/vegetation.ts` are picked from a readback of the grass-patches texture, so 5 more triangles per dandelion clump pass as "yellow", and more triangles are drawn wherever the near meadow is in view. Desktop: timeline 0.5 12,512,278 → 12,615,670 (+103,392); close 0.5 15,229,676 → 15,287,740 (+58,064, lens on); raise 0.1 9,535,750 → 9,582,758 (+47,008). iPhone 15, the same three points: 3,685,402 → 3,693,094 (+7,692); 6,553,646 → 6,557,753 (+4,107); 3,685,138 → 3,690,580 (+5,442). Draws and points are unchanged at every point; every other point's triangles are unchanged. The frame times in this table are still 0.169's; on 0.186 they were within run-to-run noise of them (`docs/gratitude-audit/runs/2026-12-07-three186/`).
 
 At lights 0.5 and explore 0.5 the governor's pixel ratio varies between runs of the same code, from 1.5 to 1.75 (step 1d: HEAD gave 1.75, 1.71 and 1.71; the moved code gave 1.75, 1.5 and 1.5). The governor follows real frame times, so compare draws and triangles there, not pixel ratio, until step 4b replaces the governor.
 
