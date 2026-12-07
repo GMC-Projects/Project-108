@@ -61,10 +61,12 @@ Negative savings are noise where the part is barely drawn. The frame interval du
 
 | | Value |
 |---|---|
-| Live textures after all 12 points | 50 textures, 361.4 MB |
+| Live textures after all 12 points | 50 textures, 361.4 MB (51 on three 0.186 ‡) |
 | Buffers / renderbuffers | 100.8 MB / 324.3 MB |
-| Textures after visits 1, 2, 3 (Home and back) | 50, 60, 70 |
+| Textures after visits 1, 2, 3 (Home and back) | 50, 60, 70 (52, 63, 74 on three 0.186 ‡) |
 | WebGL contexts after visits 1, 2, 3 | 2, 3, 4 |
+
+‡ three.js 0.186 (7 December 2026, commit a6e567e) adds one texture per WebGL context: its 1 KB lookup table for lighting (16 × 16, RG16F). So there are 51 textures after the 12 points, and 52, 63, 74 after visits 1, 2, 3, because each leaked context keeps its own copy. Contexts are still 2, 3, 4, and texture MB is unchanged. Step 3's target on 0.186: 51 textures and 1 WebGL context after the third visit.
 
 ## Load (`load/load.mjs --mode phone`, production, iPhone 15, Fast 4G, 4× CPU)
 
