@@ -5,7 +5,8 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+// (three 0.169's bloom, kept until step 4a: see the file's header.)
+import { UnrealBloomPass } from "./UnrealBloomPass169.js";
 import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { GRADE } from "../shaders/post";
@@ -90,18 +91,26 @@ void main() {
 }`,
     }),
   );
+  // (three.js made BokehPass's depth material, depth target and quad private:
+  // _materialDepth, _renderTargetDepth, _fsQuad. @types/three still lists them
+  // under their old names, which are undefined at run time.)
+  const bp = bokeh as unknown as {
+    _materialDepth: THREE.MeshDepthMaterial;
+    _renderTargetDepth: THREE.WebGLRenderTarget;
+    _fsQuad: FullScreenQuad;
+  };
   bokeh.render = (renderer, writeBuffer, readBuffer) => {
     const nearOnly = getNearOnly();
     const shown = nearOnly.map((n) => n.mesh.visible);
     for (const n of nearOnly) n.mesh.visible = false;
     // (As BokehPass draws it: the depth, then the blur, here into the half.)
-    scene.overrideMaterial = bokeh.materialDepth;
+    scene.overrideMaterial = bp._materialDepth;
     const clear = renderer.getClearColor(new THREE.Color());
     const clearA = renderer.getClearAlpha();
     const autoClear = renderer.autoClear;
     renderer.autoClear = false;
     renderer.setClearColor(0xffffff, 1);
-    renderer.setRenderTarget(bokeh.renderTargetDepth);
+    renderer.setRenderTarget(bp._renderTargetDepth);
     renderer.clear();
     renderer.render(scene, camera);
     scene.overrideMaterial = null;
@@ -111,7 +120,7 @@ void main() {
     bu.farClip.value = camera.far;
     renderer.setRenderTarget(bokehHalf);
     renderer.clear();
-    bokeh.fsQuad.render(renderer);
+    bp._fsQuad.render(renderer);
     (bokehMix.material as THREE.ShaderMaterial).uniforms.tColor.value = readBuffer.texture;
     renderer.setRenderTarget(bokeh.renderToScreen ? null : writeBuffer);
     renderer.clear();
