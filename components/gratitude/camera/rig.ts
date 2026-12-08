@@ -2,9 +2,10 @@
    valley to the person and how the scroll is spent along it (nightAt), the first light's
    way for the camera to ride with, the release, the ending's shot, and shot(), which
    places it for the story's state. Moved verbatim from chortenScene.ts; the frame loop
-   there still eases the camera onto these each frame. Also points the noon sun from the
-   ending's shot (noonSun, passed in) before the trees' shade is built. shot() takes the
-   frame loop's gatherNow and descendNow as arguments: it read them from the scene. */
+   there still eases the camera onto these each frame (its one follow). Also points the
+   noon sun from the ending's shot (noonSun, passed in) before the trees' shade is built.
+   shot() takes the lights' gather and descend as arguments, straight from the scroll
+   (step 2a: they were eased at 3/s before). */
 import * as THREE from "three";
 import { groundAt } from "../valley/site";
 import { JOINF, FL, PAN } from "../lights/timing";
@@ -326,7 +327,7 @@ export function createRig({
     .add(new THREE.Vector3(0, 1.6, 0));
   const shotEye = new THREE.Vector3();
   const shotAt = new THREE.Vector3();
-  function shot(d: number, approach: number, release: number, gatherNow: number, descendNow: number) {
+  function shot(d: number, approach: number, release: number, gather: number, descend: number) {
     // (d: where on the night's way, nightAt's; approach: how far in from the
     // gathering's view.)
     if (release > 0) {
@@ -341,7 +342,7 @@ export function createRig({
            the water, tilting up after the first light as it climbs to the
            mandala's centre, the others rising up through the picture;
          the mandala (to 1): it holds below it as it fills from the centre. */
-      const g = gatherNow;
+      const g = gather;
       // (Round to the side unhurried, as the light lifts: not a swing.)
       followOff.lerpVectors(
         closeOff,
@@ -378,7 +379,7 @@ export function createRig({
         .applyAxisAngle(
           up,
           MANDALA_DRIFT *
-            THREE.MathUtils.smoothstep(g + 2 * descendNow, 0.5, 1.35),
+            THREE.MathUtils.smoothstep(g + 2 * descend, 0.5, 1.35),
         )
         .add(mandC);
       return;

@@ -34,8 +34,9 @@ export default function GratitudePage() {
   return (
     <main className="gr-page">
       <HomeLink />
-      {/* The same eased wheel as the home page. */}
-      <SmoothScroll lerp={0.06} wheelMultiplier={0.7} />
+      {/* The same eased wheel as the home page, stepped from the story's own
+          frame loop (GratitudeStory), so the page has one loop. */}
+      <SmoothScroll lerp={0.06} wheelMultiplier={0.7} driven />
       <GratitudeStory contributors={contributors} />
 
       <section className="gr-record" id="gr-record">

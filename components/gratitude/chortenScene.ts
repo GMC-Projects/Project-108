@@ -44,7 +44,6 @@ import { buildPlants, buildMeadow, buildTreeShade } from "./world/vegetation";
 import { buildMist } from "./world/mist";
 import { createShadows } from "./world/shadows";
 import { lightBuffers, buildLights, buildTrails } from "./lights/lights";
-import { PAN } from "./lights/timing";
 import { seatCrowd } from "./crowd/seats";
 import { buildPeople } from "./crowd/people";
 import { createRig } from "./camera/rig";
@@ -68,6 +67,7 @@ export type SceneState = {
   settle: number; // the ending's first part, 0..1: the camera on round the chorten while the night comes back and the stone rises
   daylight: number; // 0 night, through the blue hour, to 1 first light
   fade: number; // 1 visible → 0 hidden, as the record scrolls over
+  cut?: boolean; // the page jumped (a link, a refresh, the scrollbar): the camera goes straight there
   time: number; // seconds, frozen under reduced motion
   dt: number;
   hold: boolean; // stop turning, e.g. while a chosen light faces the reader
@@ -723,10 +723,6 @@ export async function createChortenScene(
 
   const lastWant = new THREE.Vector3();
   let followMix = 0;
-  let trackMix = 0;
-  let gatherNow = 0;
-  let descendNow = 0;
-  let revealNow = 0;
   let rotY = 0;
   let rotTarget = 0;
   let dragging = false;
@@ -740,6 +736,12 @@ export async function createChortenScene(
       // (Not while resting: its frames are spaced on purpose.)
       if (s.dt > 0 && !s.resting) governor.watchFrames();
       else governor.lastNow = performance.now();
+      // The lights are a pure function of the scroll: the same place on the
+      // page always gives the same lights, however it was reached (a jump,
+      // a refresh, a hash link). The camera's follow, below, is the one
+      // easing after the scroll's own.
+      const gather = s.gather;
+      const descend = s.descend;
       shared.uTime.value = s.time;
       const a = s.fade;
       // Where on the night's way, and from it how far down the valley to the
@@ -824,7 +826,7 @@ export async function createChortenScene(
       // The beams go out as the lights begin to wind into the chorten (the
       // first reaching the foundation), and stay out: the lamps themselves
       // still burn, but the light is the chorten's now.
-      const beamsOn = 1 - THREE.MathUtils.smoothstep(descendNow, 0.4, 0.5);
+      const beamsOn = 1 - THREE.MathUtils.smoothstep(descend, 0.4, 0.5);
       beamMat.uniforms.uAlpha.value = lamps * beamsOn * (1 + 0.6 * swell);
       // (CHORTEN's own lights, for its chorten as it rises: only once the
       // beams are out, so till then its site is lit as the other 107 are.)
@@ -861,7 +863,7 @@ export async function createChortenScene(
       // The fireflies only while the gathering waits in the dark.
       flies.fly.uniforms.uAlpha.value =
         a *
-        (1 - THREE.MathUtils.smoothstep(gatherNow, 0.05, 0.3)) *
+        (1 - THREE.MathUtils.smoothstep(gather, 0.05, 0.3)) *
         (1 - THREE.MathUtils.smoothstep(s.daylight, 0.0, 0.3));
       flies.more.uniforms.uAlpha.value = flies.fly.uniforms.uAlpha.value;
       endFly.uniforms.uAlpha.value =
@@ -869,32 +871,25 @@ export async function createChortenScene(
         THREE.MathUtils.smoothstep(s.settle, 0, 0.15) *
         (1 - THREE.MathUtils.smoothstep(s.daylight, 0.0, 0.3)) *
         (1 - solo.uSolo.value);
-      // The lights follow the scroll eased, not step for step, so they glide
-      // into place even where the scroll itself arrives in jumps (touch,
-      // keys, the scrollbar). Cut straight there under reduced motion.
-      const follow = s.dt > 0 ? 1 - Math.exp(-s.dt * 3) : 1;
-      gatherNow += (s.gather - gatherNow) * follow;
-      descendNow += (s.descend - descendNow) * follow;
-      revealNow += (s.reveal - revealNow) * follow;
-      crowdMat.uniforms.uGather.value = gatherNow;
-      crowdMat.uniforms.uDescend.value = descendNow;
-      figMat.uniforms.uGather.value = gatherNow;
+      crowdMat.uniforms.uGather.value = gather;
+      crowdMat.uniforms.uDescend.value = descend;
+      figMat.uniforms.uGather.value = gather;
       figMat.uniforms.uFirstOff.value
-        .copy(firstUp(gatherNow, firstAt))
+        .copy(firstUp(gather, firstAt))
         .sub(oneOrb);
       for (const m of peopleMeshes)
         m.visible =
           camera.position.distanceTo(tmpV.set(one.x, one.y, one.z)) <
           PEOPLE_FROM;
-      crowdMap.uGatherT.value = gatherNow;
+      crowdMap.uGatherT.value = gather;
       // The mandala turns slowly, and a little more as it fills.
-      crowdMat.uniforms.uSpin.value = s.time * 0.04 + gatherNow * 0.6;
+      crowdMat.uniforms.uSpin.value = s.time * 0.04 + gather * 0.6;
       // The trails are drawn only while lights are in the air.
       for (const t of trails)
         t.visible =
-          (gatherNow > 0.001 && descendNow < 0.001) ||
-          (descendNow > 0.001 && descendNow < 0.999);
-      crowdMat.uniforms.uReveal.value = revealNow;
+          (gather > 0.001 && descend < 0.001) ||
+          (descend > 0.001 && descend < 0.999);
+      crowdMat.uniforms.uReveal.value = s.reveal;
       crowdMat.uniforms.uPulse.value = s.pulse;
 
       if (!dragging && !s.hold) rotTarget += s.dt * 0.12 * near;
@@ -922,7 +917,7 @@ export async function createChortenScene(
         shotEye.copy(endEye);
         shotAt.copy(camera.aspect < 1 ? endAtNarrow : endAt);
       } else {
-        shot(nightU, approach, s.release, gatherNow, descendNow);
+        shot(nightU, approach, s.release, gather, descend);
       }
       /* The river of light: the camera pans alongside the ribbon's head, out
          to one side and a little behind it, as it crosses; as the head
@@ -944,13 +939,13 @@ export async function createChortenScene(
       orbitEye.y += CHORTEN_H * 0.15 * Math.sin(Math.PI * s.orbit);
       // (Where it looks turns with it, or the chorten drifts out of frame.)
       orbitAt.subVectors(closeAt, foot).applyAxisAngle(up, orbitTurn).add(foot);
-      const down = descendNow > 0 && s.many === 0;
+      const down = descend > 0 && s.many === 0;
       if (down) {
         // (Easing to a stop over the last of the way as the head reaches the
         // foundation, for the camera: stopped dead there, it jolted the
         // picture. Only the last: eased all along, the point ran ahead of
         // the braid and the camera looked at where it was not yet.)
-        const kh = headAlong(descendNow);
+        const kh = headAlong(descend);
         const EASE_FROM = 0.85;
         const k =
           kh < EASE_FROM
@@ -983,7 +978,7 @@ export async function createChortenScene(
         // way across: blended over longer, the aim hung between it and the
         // mandala and the braid slipped out of the frame.)
         const into = THREE.MathUtils.smoothstep(
-          descendNow,
+          descend,
           D_OUT - 0.04,
           D_OUT + 0.1,
         );
@@ -1002,7 +997,7 @@ export async function createChortenScene(
           (1 -
             Math.pow(
               ARRIVE_NEAR,
-              THREE.MathUtils.smoothstep(descendNow, 0.4, 0.66),
+              THREE.MathUtils.smoothstep(descend, 0.4, 0.66),
             )) /
           (1 - ARRIVE_NEAR);
         wantEye.lerp(orbitEye, arrive);
@@ -1029,51 +1024,25 @@ export async function createChortenScene(
       // (Slowly: the scroll arrives in bursts, moving one frame and not the
       // next, and followed quickly the rate flickered with them, a shake.)
       followMix += (moving - followMix) * (1 - Math.exp(-s.dt * 2));
-      // While it follows a light (riding up beside the first, or after it on
-      // the way down), the camera keeps pace with it rather than easing
-      // behind: the light's own motion is eased already.
-      // (Taken up with the light's own rise, not switched on: switched, the
-      // camera would make up the distance it had fallen behind in a lurch.)
-      const tracking =
-        s.many > 0
-          ? 0
-          : s.release > 0
-            ? THREE.MathUtils.smoothstep(gatherNow, 0, PAN + 0.08) *
-              (1 - THREE.MathUtils.smoothstep(gatherNow, RIDE, RIDE + 0.08))
-            : // (Taken up and let go gradually: switched off as the lights
-              // landed, the camera's pace changed at once.)
-              THREE.MathUtils.smoothstep(descendNow, D_OUT, D_OUT + 0.05) *
-              (1 - THREE.MathUtils.smoothstep(descendNow, 0.4, 0.55));
-      trackMix += (tracking - trackMix) * (1 - Math.exp(-s.dt * 8));
-      const rate = THREE.MathUtils.lerp(3.2 + 4.8 * followMix, 20, trackMix);
-      const k = first || s.dt === 0 ? 1 : 1 - Math.exp(-s.dt * rate);
+      const rate = 3.2 + 4.8 * followMix;
+      // (A jump cuts: eased across it, the camera flew the whole story.)
+      const k = first || s.dt === 0 || s.cut ? 1 : 1 - Math.exp(-s.dt * rate);
       first = false;
       // eye is the eased camera; the bob and the sway are drawn on top of it
       // each frame and never fed back, or the easing chases them and shakes.
       // Riding with the first orb, the camera is fixed to it, both worked out
-      // from the same eased value this frame: easing one after the other
-      // lets them drift against each other from frame to frame, a shake.
-      // (Taking hold gradually as the light begins to rise: the close shot's
-      // camera may still be settling then, and taking hold at once would
-      // close the last of that distance in a single frame.)
-      // (Fully held from the release on, before the light moves (it lifts
-      // from PAN): held only partly while it rose, the rest of the way eased
-      // at a rate that changed from frame to frame with the frame's length
-      // and the scroll's bursts, the camera fell behind it by a different
-      // amount each frame and the light shook in the picture.)
-      // (And on through the drawing back and the mandala, until the way down
-      // begins: the path is eased already, by gatherNow, and eased again
-      // here the camera fell behind by a different amount as each burst of
-      // scroll came in, and the light jumped in the picture.)
-      // (So too pulling back out at the end: that path is the scroll's own,
-      // damped already.)
+      // from the same value this frame: eased after it, the camera fell
+      // behind by a different amount as each burst of scroll came in, and
+      // the light shook in the picture. (Taking hold gradually as the light
+      // begins to rise, and letting go as gradually once it is past RIDE and
+      // the camera draws back: never a cut.) Only for the ride, until the
+      // rise is rebuilt on one path table (step 12), when the camera and the
+      // light come from it together.
       const rigid =
-        s.many > 0
-          ? THREE.MathUtils.smoothstep(s.many, 0, 0.03)
-          : s.release > 0
-            ? THREE.MathUtils.smoothstep(gatherNow, 0, 0.03) *
-              (1 - THREE.MathUtils.smoothstep(descendNow, 0, 0.08))
-            : 0;
+        s.many === 0 && s.release > 0
+          ? THREE.MathUtils.smoothstep(gather, 0, 0.03) *
+            (1 - THREE.MathUtils.smoothstep(gather, RIDE, RIDE + 0.08))
+          : 0;
       eye.lerp(wantEye, Math.max(k, rigid));
       at.lerp(wantAt, Math.max(k, rigid));
       if (k === 1) {
@@ -1091,7 +1060,8 @@ export async function createChortenScene(
       const swayClose = THREE.MathUtils.smoothstep(approach, 0.9, 1) * (1 - THREE.MathUtils.smoothstep(s.release, 0, 1));
       const swayEnd = THREE.MathUtils.smoothstep(s.settle, 0, 0.05) * (1 - solo.uSolo.value);
       const swayWant = Math.max(swayOpen, swayClose, swayEnd);
-      swayK = s.dt > 0 ? swayK + (swayWant - swayK) * (1 - Math.exp(-s.dt * 3)) : swayWant;
+      // (Cut with the camera on a jump, so the place it lands on is the same.)
+      swayK = s.dt > 0 && !s.cut ? swayK + (swayWant - swayK) * (1 - Math.exp(-s.dt * 3)) : swayWant;
       // (The pointer to the right takes the camera round to the right, as
       // 108.bt's does: the subject turning against the pointer.)
       const swayA = THREE.MathUtils.degToRad(SWAY * sway * swayK);
@@ -1178,12 +1148,12 @@ export async function createChortenScene(
                 0.3,
                 0.9,
               )) *
-            (1 - THREE.MathUtils.smoothstep(gatherNow, 0.05, 0.3)) *
+            (1 - THREE.MathUtils.smoothstep(gather, 0.05, 0.3)) *
             pull;
       bokeh.enabled = lens > 0.01 && governor.quality > 0.65;
       if (bokeh.enabled) {
         const u = bokeh.uniforms as Record<string, THREE.IUniform>;
-        u.focus.value = camera.position.distanceTo(firstUp(gatherNow, firstAt));
+        u.focus.value = camera.position.distanceTo(firstUp(gather, firstAt));
         u.aperture.value = 0.006 * lens;
       }
       shadeRow();
@@ -1197,7 +1167,7 @@ export async function createChortenScene(
         stepRipples(s, pointerOn, pointerMoved);
         pointerMoved = false;
         stepLeaves(s, pointerOn);
-        stepPollen(s, pointerOn, gatherNow);
+        stepPollen(s, pointerOn, gather);
         const pu = pushU.uPointer.value;
         const dt = s.dt > 0 ? s.dt : 1 / 60;
         if (hit) {

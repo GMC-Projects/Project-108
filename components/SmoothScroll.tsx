@@ -14,7 +14,9 @@
  * itself, so the motion isn't smoothed twice.
  *
  * There is no permanent frame loop: Lenis is stepped only while a glide is
- * running, then the page is idle again.
+ * running, then the page is idle again. A page with a frame loop of its own
+ * passes `driven` and steps Lenis from it (window.__lenis.raf(now)), so the
+ * page has one loop, not two (as 108bt-web's scene drives its Lenis).
  */
 
 import { useEffect } from "react";
@@ -39,13 +41,16 @@ const SCROLL_KEYS = new Set([
 
 /** lerp: how much of the way the page goes each frame (lower glides more);
     wheelMultiplier: how far a notch goes. The defaults are the home page's;
-    /gratitude passes 108bt-web's own (0.06, 0.7), for its long 3D story. */
+    /gratitude passes 108bt-web's own (0.06, 0.7), for its long 3D story.
+    driven: the page's own frame loop steps Lenis; none is started here. */
 export default function SmoothScroll({
   lerp = 0.1,
   wheelMultiplier = 0.9,
+  driven = false,
 }: {
   lerp?: number;
   wheelMultiplier?: number;
+  driven?: boolean;
 }) {
   useEffect(() => {
     const mq = (q: string) => window.matchMedia(q).matches;
@@ -70,17 +75,19 @@ export default function SmoothScroll({
     });
     window.__lenis = lenis;
 
-    // Step Lenis only while it is moving the page.
+    // Step Lenis only while it is moving the page. A driven page steps it
+    // from its own loop, so no frame is ever requested here.
     let raf = 0;
-    const step = (now: number) => {
-      raf = 0;
-      lenis.raf(now);
-      if (lenis.isScrolling) raf = requestAnimationFrame(step);
-    };
-    const glide = () => {
-      if (!raf) raf = requestAnimationFrame(step);
-    };
-    lenis.on("virtual-scroll", glide);
+    if (!driven) {
+      const step = (now: number) => {
+        raf = 0;
+        lenis.raf(now);
+        if (lenis.isScrolling) raf = requestAnimationFrame(step);
+      };
+      lenis.on("virtual-scroll", () => {
+        if (!raf) raf = requestAnimationFrame(step);
+      });
+    }
 
     // A scroll key or a press (the scrollbar's too) stops a glide where it
     // is, so the browser's own scroll takes over at once.
@@ -106,7 +113,7 @@ export default function SmoothScroll({
       lenis.destroy();
       window.__lenis = null;
     };
-  }, [lerp, wheelMultiplier]);
+  }, [lerp, wheelMultiplier, driven]);
 
   return null;
 }
