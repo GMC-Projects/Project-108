@@ -30,6 +30,7 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<ChortenScene | null>(null);
+  const stageRef = useRef<ReturnType<typeof createStageController> | null>(null);
   const exploringRef = useRef(false);
   const selectedRef = useRef(0);
 
@@ -52,12 +53,11 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
   }, [found]);
 
   function scrollToExplore() {
-    const el = rootRef.current?.querySelector<HTMLElement>('[data-ch="explore"]');
-    if (!el) return;
-    const top = el.offsetTop;
-    const span = el.offsetHeight - window.innerHeight;
-    if (window.scrollY < top || window.scrollY > top + span) {
-      window.scrollTo(0, top + span * 0.3);
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.sync();
+    if (window.scrollY < stage.yAt("explore", 0) || window.scrollY > stage.yAt("explore", 1)) {
+      window.scrollTo(0, stage.yAt("explore", 0.3));
     }
   }
 
@@ -84,6 +84,7 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
 
     // Where the story is, from the scroll alone (stage/controller.ts).
     const stage = createStageController(root);
+    stageRef.current = stage;
     const ticks = Array.from(root.querySelectorAll<HTMLElement>(".gr-ticks span"));
 
     /* Before dawn, after 108bt-web's word-by-word headings (landing-behaviour.js,
@@ -168,6 +169,8 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       const dt = filming ? filming.dt : Math.min(0.05, (now - prev) / 1000);
       prev = now;
       if (!reduce) time += dt;
+      // (A changed window first: the page is put back at the reader's place.)
+      stage.sync();
       const story = stage.read(window.scrollY);
       exploringRef.current = stage.p.explore > 0 && stage.p.explore < 1;
       paintLines(stage.p.timeline, dt);
@@ -197,10 +200,8 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       })
       .catch(() => setNoGl(true));
 
-    const onResize = () => {
-      stage.measure();
-      sceneRef.current?.resize();
-    };
+    // (The story's own layout is caught by stage.sync() in the frame loop.)
+    const onResize = () => sceneRef.current?.resize();
     window.addEventListener("resize", onResize);
 
     // Pointer: drag to turn (mouse), tap or click a light to open its card.
@@ -263,6 +264,7 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
 
     return () => {
       disposed = true;
+      stageRef.current = null;
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
       for (const k of INPUTS) window.removeEventListener(k, woke);
@@ -295,31 +297,31 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       <canvas className="gr-stage" ref={canvasRef} aria-hidden="true" />
       <div className="gr-tip" ref={tipRef} />
 
-      <section className="gr-ch" data-ch="open" style={{ height: "170vh" }}>
+      <section className="gr-ch" data-ch="open">
         <div className="gr-sticky" />
       </section>
 
-      <section className="gr-ch" data-ch="timeline" style={{ height: "480vh" }}>
+      <section className="gr-ch" data-ch="timeline">
         <div className="gr-sticky" />
       </section>
 
-      <section className="gr-ch" data-ch="close" style={{ height: "300vh" }}>
+      <section className="gr-ch" data-ch="close">
         <div className="gr-sticky" />
       </section>
 
-      <section className="gr-ch" data-ch="raise" style={{ height: "1700vh" }}>
+      <section className="gr-ch" data-ch="raise">
         <div className="gr-sticky" />
       </section>
 
-      <section className="gr-ch" data-ch="noon" style={{ height: "200vh" }}>
+      <section className="gr-ch" data-ch="noon">
         <div className="gr-sticky" />
       </section>
 
-      <section className="gr-ch" data-ch="lights" style={{ height: "220vh" }}>
+      <section className="gr-ch" data-ch="lights">
         <div className="gr-sticky" />
       </section>
 
-      <section className="gr-ch gr-ch--explore" data-ch="explore" style={{ height: "260vh" }}>
+      <section className="gr-ch gr-ch--explore" data-ch="explore">
         <div className="gr-sticky">
           <div className="gr-copy gr-live">
             <p className="gr-kicker">Find your light</p>
@@ -370,7 +372,7 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
         </div>
       </section>
 
-      <section className="gr-ch" data-ch="many" style={{ height: "420vh" }}>
+      <section className="gr-ch" data-ch="many">
         <div className="gr-sticky" />
       </section>
 

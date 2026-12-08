@@ -36,6 +36,19 @@
   z-index: 1;
   pointer-events: none;
 }
+/* Each chapter's length, in screens. svh, the screen with a phone's browser
+   bars shown, as 108bt-web sizes its chapters: it does not change when the
+   bars slide away and back, so neither does the page's height, and the
+   story's scroll maths measures the same unit (stage/viewport.ts). On a
+   desktop svh is the window's height, as vh was. */
+.gr-ch[data-ch="open"] { height: 170svh; }
+.gr-ch[data-ch="timeline"] { height: 480svh; }
+.gr-ch[data-ch="close"] { height: 300svh; }
+.gr-ch[data-ch="raise"] { height: 1700svh; }
+.gr-ch[data-ch="noon"] { height: 200svh; }
+.gr-ch[data-ch="lights"] { height: 220svh; }
+.gr-ch[data-ch="explore"] { height: 260svh; }
+.gr-ch[data-ch="many"] { height: 420svh; }
 .gr-live {
   pointer-events: auto;
 }

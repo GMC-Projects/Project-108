@@ -7,9 +7,18 @@
    elsewhere); the one easing after it is the camera's follow, in the scene.
 
    Moved from GratitudeStory.tsx (step 2a), without the page-wide damping
-   (DAMP_S) it read the scroll through. */
+   (DAMP_S) it read the scroll through.
+
+   Where the chapters stand is kept as fractions of the story's length, and
+   the screen's height (stableHeight, viewport.ts) as one too, never as
+   pixels (step 2b). The chapters are sized in svh (gratitude.css), so the
+   fractions do not change when the window does; and the reader's own place
+   is a fraction of the story, so after a resize or a phone's turn the page
+   is put back at the same place in the story, not the same pixel. A phone's
+   browser bars sliding change neither. */
 import { TIMELINE } from "@/lib/gratitude";
 import type { SceneState } from "../chortenScene";
+import { stableHeight } from "./viewport";
 
 export const CHAPTERS = ["open", "timeline", "close", "raise", "noon", "lights", "explore", "many"] as const;
 export type Chapter = (typeof CHAPTERS)[number];
@@ -78,10 +87,21 @@ const alongSmooth = (x: number, keys: [number, number][]) => {
 };
 const descendAt = (raise: number) => clamp((raise - DESCEND[0]) / (DESCEND[1] - DESCEND[0]));
 
-/* A jump: the page moved more than this many screens in one frame (a link,
+/* A jump: the story moved more than this many screens in one frame (a link,
    the inscription's button, a refresh's restore, the scrollbar flung). The
-   camera's follow cuts to its place then, rather than flying the story. */
+   camera's follow cuts to its place then, rather than flying the story. A
+   resize that keeps the reader's place is not a jump. */
 const JUMP_SCREENS = 1.5;
+
+/** Scroll the page to y at once, through Lenis when it drives the wheel (so
+    its next step does not carry the page back to where it was going). */
+const scrollPageTo = (y: number) => {
+  const lenis = window.__lenis;
+  if (lenis) {
+    lenis.resize();
+    lenis.scrollTo(y, { immediate: true, force: true });
+  } else window.scrollTo({ top: y, behavior: "instant" });
+};
 
 export function createStageController(root: HTMLElement, recordId = "gr-record") {
   const els = Object.fromEntries(
@@ -90,36 +110,73 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
   // (Only the search's chapter has copy for now: the story's words are to
   // come. A chapter without any is passed over.)
   const copies = CHAPTERS.map((k) => els[k].querySelector<HTMLElement>(".gr-copy"));
-  const record = document.getElementById(recordId);
+  const recordEl = document.getElementById(recordId);
 
+  /* The layout, as fractions of the story's length: each chapter's top and
+     height, the screen's height (scr), where the names begin (record). Only
+     `top` and `len` are pixels, kept to turn a scroll position into a place
+     in the story and back; all of it is measured again whenever the window
+     changes (sync), never kept from an earlier size. */
   const geo: Record<Chapter, { top: number; h: number }> = {} as never;
-  let recordTop = Infinity;
+  let top = 0;
+  let len = 1;
+  let scr = 0;
+  let record = Infinity;
   const measure = () => {
-    for (const k of CHAPTERS) geo[k] = { top: els[k].offsetTop, h: els[k].offsetHeight };
-    recordTop = record ? record.offsetTop : Infinity;
+    top = root.offsetTop;
+    len = Math.max(1, root.offsetHeight);
+    scr = stableHeight() / len;
+    for (const k of CHAPTERS) geo[k] = { top: els[k].offsetTop / len, h: els[k].offsetHeight / len };
+    record = recordEl ? (recordEl.offsetTop - top) / len : Infinity;
   };
-  measure();
+  /** The place in the story (a fraction of its length) at scroll position y, and back. */
+  const placeAt = (y: number) => (y - top) / len;
+  const yAtPlace = (f: number) => top + f * len;
+
+  /* The reader's place, as of the last read, and the window it was read in.
+     When the window changes, the page is put back at the same place. */
+  let place = NaN;
+  let over = 0; // (px past the story's end, when the place is past it)
+  let size = "";
+  const sync = () => {
+    const now = `${window.innerWidth}x${window.innerHeight}x${stableHeight()}`;
+    if (now === size) return;
+    const first = !size;
+    size = now;
+    measure();
+    if (first || !Number.isFinite(place)) return;
+    // (Past the story's end, among the names, the place is kept in pixels
+    // past its end: the names do not scale with the screen.)
+    const y = place > 1 ? yAtPlace(1) + over : yAtPlace(place);
+    if (Math.abs(y - window.scrollY) >= 1) scrollPageTo(y);
+  };
+  sync();
+
+  /** The scroll position at chapter k's progress q (0..1). */
+  const yAt = (k: Chapter, q: number) => yAtPlace(geo[k].top + q * Math.max(1 / len, geo[k].h - scr));
 
   /** Each chapter's progress, 0..1 (raise retimed onto the beats table), as
       of the last read. */
   const p: Record<Chapter, number> = {} as never;
-  let lastY = NaN;
+  let lastPlace = NaN;
 
   /* The night, down the valley and in among the people: one way, read
      straight from the scroll, from the page's top (so the opening moves
      too, and the way does not change course where Before dawn begins) to
      the close shot's settling. The scene paces it (nightAt). */
-  const night = (y: number, vh: number) => {
-    const to = geo.close.top + 0.6 * Math.max(1, geo.close.h - vh);
-    return clamp(y / Math.max(1, to));
+  const night = (f: number) => {
+    const to = geo.close.top + 0.6 * Math.max(1 / len, geo.close.h - scr);
+    return clamp(f / Math.max(1 / len, to));
   };
 
   /** The story at scroll position y: chapter progress, the copy's opacity
-      (painted here), and the scene's state. */
+      (painted here), and the scene's state. Call sync() first in a frame,
+      so a changed window is caught before the scroll is read. */
   const read = (y: number): StoryState => {
-    const vh = window.innerHeight;
+    const f = placeAt(y);
+    const one = 1 / len;
     CHAPTERS.forEach((k, i) => {
-      p[k] = clamp((y - geo[k].top) / Math.max(1, geo[k].h - vh));
+      p[k] = clamp((f - geo[k].top) / Math.max(one, geo[k].h - scr));
       let o =
         i === 0
           ? 1 - clamp((p[k] - 0.55) / 0.3)
@@ -135,8 +192,9 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
     });
     // (From here on, the raising by the beats table's own timing.)
     p.raise = alongSmooth(p.raise, RETIME);
-    const cut = Math.abs(y - lastY) > vh * JUMP_SCREENS;
-    lastY = y;
+    const cut = Math.abs(f - lastPlace) > scr * JUMP_SCREENS;
+    lastPlace = place = f;
+    over = f > 1 ? y - yAtPlace(1) : 0;
     return {
       // The raising, by the beats table above (GATHER).
       release: clamp(p.raise / 0.02),
@@ -146,8 +204,8 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
       // through the screen before "All 108" (read from the scroll, so that
       // screen moves too).
       breath: (() => {
-        const from = geo.raise.top + 0.97 * Math.max(1, geo.raise.h - vh);
-        return ease(clamp((y - from) / Math.max(1, geo.noon.top - from)));
+        const from = geo.raise.top + 0.97 * Math.max(one, geo.raise.h - scr);
+        return ease(clamp((f - from) / Math.max(one, geo.noon.top - from)));
       })(),
       // (in step with the first light, which lands at 0.375 of the descent)
       // (Arriving as the ribbon's head reaches the foundation, at 0.63 of the descent.)
@@ -156,7 +214,7 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
       // ...and as the camera settles on the foundation the night gives way
       // to the page's maroon, before the lights set off.
       valley: clamp(1 - ease(clamp((p.raise - 0.8) / 0.08)) + ease(clamp(p.many / 0.22))),
-      night: night(y, vh),
+      night: night(f),
       // The gatherings breathe with a slow pulse through the last line, waiting.
       pulse: (() => {
         const n = TIMELINE.length;
@@ -168,8 +226,8 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
       // between move too); begun as late as noon, the end of the raising
       // held still for screens.
       orbit: (() => {
-        const from = geo.raise.top + 0.9 * Math.max(1, geo.raise.h - vh);
-        return sine(clamp((y - from) / Math.max(1, geo.explore.top - from)));
+        const from = geo.raise.top + 0.9 * Math.max(one, geo.raise.h - scr);
+        return sine(clamp((f - from) / Math.max(one, geo.explore.top - from)));
       })(),
       /* The ending, one thing after another, not all at once: the night
          comes back over the valley (valley, above), the camera still; the
@@ -183,10 +241,10 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
       // Night throughout the raising; first light comes as the camera pulls back
       // to show all 108 standing.
       daylight: ease(clamp((p.many - 0.4) / 0.45)),
-      fade: 1 - clamp((y + vh * 0.6 - recordTop) / (vh * 0.6)),
+      fade: 1 - clamp((f + scr * 0.6 - record) / (scr * 0.6)),
       cut,
     };
   };
 
-  return { p, measure, read };
+  return { p, sync, read, yAt };
 }
