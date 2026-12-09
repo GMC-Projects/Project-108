@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { TIMELINE, displayName, type Contributor } from "@/lib/gratitude";
 import type { ChortenScene } from "./chortenScene";
 import { createStageController } from "./stage/controller";
+import * as glide from "./stage/glide";
+import { createSettle, settleDuration } from "./stage/settle";
 
 declare function gtag(...args: unknown[]): void;
 
@@ -52,22 +54,30 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
     sceneRef.current?.setHits(new Set(found?.map((c) => c.n) ?? []));
   }, [found]);
 
-  function scrollToExplore() {
+  /* To the search, when a light is chosen from outside it (a #light-n link,
+     a click on a light as the search comes or goes). Within a screen and a
+     half it glides there, as a settling does, under 4 degrees a frame;
+     further, it cuts, and the camera cuts with it (the story's jump rule):
+     a glide over many screens would fly the whole story past in a second.
+     On a fresh load with a #light-n, the page is not yet anywhere: a cut. */
+  function scrollToExplore(cut = false) {
     const stage = stageRef.current;
     if (!stage) return;
     stage.sync();
-    if (window.scrollY < stage.yAt("explore", 0) || window.scrollY > stage.yAt("explore", 1)) {
-      window.scrollTo(0, stage.yAt("explore", 0.3));
-    }
+    if (window.scrollY >= stage.yAt("explore", 0) && window.scrollY <= stage.yAt("explore", 1)) return;
+    const to = stage.yAt("explore", 0.3);
+    const vh = stage.stageMap().vh;
+    if (cut || Math.abs(to - window.scrollY) > 1.5 * vh) glide.cutPage(to);
+    else glide.glidePage(to, { duration: settleDuration(to - window.scrollY, 0, vh) });
   }
 
-  function select(n: number, fromLink = false) {
+  function select(n: number, fromLink = false, first = false) {
     selectedRef.current = n;
     setSelected(n);
     setCopied("");
     sceneRef.current?.select(n);
     if (!n) return;
-    scrollToExplore();
+    scrollToExplore(fromLink && first);
     if (!fromLink) {
       try {
         history.replaceState(null, "", `#light-${n}`);
@@ -85,6 +95,13 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
     // Where the story is, from the scroll alone (stage/controller.ts).
     const stage = createStageController(root);
     stageRef.current = stage;
+    // Every move the page makes itself (stage/glide.ts), and the settling
+    // after a gesture (stage/settle.ts; nothing under reduced motion).
+    const unglide = glide.listen();
+    const unsettle = createSettle(stage.stageMap);
+    if (process.env.NODE_ENV !== "production") {
+      (window as unknown as { __grStages?: () => unknown }).__grStages = () => stage.stageMap();
+    }
     const ticks = Array.from(root.querySelectorAll<HTMLElement>(".gr-ticks span"));
 
     /* Before dawn, after 108bt-web's word-by-word headings (landing-behaviour.js,
@@ -160,6 +177,8 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
         // (A glide still under way is input: no resting while it moves.)
         if (lenis.isScrolling === "smooth") lastInput = now;
       }
+      // (Our own glide, where Lenis is off: stepped here, never by a loop of its own.)
+      if (glide.frame(now)) lastInput = now;
       const resting = !filming && now - lastInput > REST_MS;
       if (resting && now - lastDrawn < 1000 / 30 - 4) {
         raf = requestAnimationFrame(loop);
@@ -255,12 +274,13 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
     window.addEventListener("pointerup", onUp);
     canvas.addEventListener("pointerleave", onLeave);
 
-    const fromHash = () => {
+    const fromHash = (first: boolean) => {
       const m = /^#light-(\d+)$/.exec(window.location.hash);
-      if (m && +m[1] >= 1 && +m[1] <= contributors.length) select(+m[1], true);
+      if (m && +m[1] >= 1 && +m[1] <= contributors.length) select(+m[1], true, first);
     };
-    fromHash();
-    window.addEventListener("hashchange", fromHash);
+    fromHash(true);
+    const onHash = () => fromHash(false);
+    window.addEventListener("hashchange", onHash);
 
     return () => {
       disposed = true;
@@ -269,7 +289,9 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       window.removeEventListener("resize", onResize);
       for (const k of INPUTS) window.removeEventListener(k, woke);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("hashchange", fromHash);
+      window.removeEventListener("hashchange", onHash);
+      unsettle();
+      unglide();
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerleave", onLeave);

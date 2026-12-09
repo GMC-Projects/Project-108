@@ -18,6 +18,8 @@
    browser bars sliding change neither. */
 import { TIMELINE } from "@/lib/gratitude";
 import type { SceneState } from "../chortenScene";
+import { cutPage } from "./glide";
+import type { StageMap, Zone } from "./settle";
 import { stableHeight } from "./viewport";
 
 export const CHAPTERS = ["open", "timeline", "close", "raise", "noon", "lights", "explore", "many"] as const;
@@ -86,22 +88,54 @@ const alongSmooth = (x: number, keys: [number, number][]) => {
   return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * h * tangent(i) + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * h * tangent(i + 1);
 };
 const descendAt = (raise: number) => clamp((raise - DESCEND[0]) / (DESCEND[1] - DESCEND[0]));
+/** The raising's own progress (0..1) where the beats table reaches `table` (RETIME inverted). */
+const rawAt = (table: number) => {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (alongSmooth(mid, RETIME) < table) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+};
+
+/* Where the page comes to rest (step 2c; stage/settle.ts). Today's chapters
+   until the new stage table (step 8): the beats below, from the same numbers
+   that drive the story, and between two beats further apart than
+   REST_GAP screens, resting places spaced evenly, so one gesture never
+   carries the page more than about a screen and a quarter, and no settling
+   glide is longer. A beat is a point, or a stretch [from, to] where the story
+   stands still to be looked at (the one person, the mandala complete, the
+   search, the end), anywhere in which the page may rest. */
+const REST_GAP = 1.25;
+type Beat = { id: string; at: [Chapter, number]; to?: [Chapter, number] };
+const BEATS: Beat[] = [
+  { id: "top", at: ["open", 0] },
+  // The night's way down ends at the one person (night(), 0.6 of close).
+  { id: "person", at: ["close", 0.6], to: ["raise", 0] },
+  { id: "first-light", at: ["raise", rawAt(0.1)] },
+  { id: "answer", at: ["raise", rawAt(0.26)] },
+  { id: "gathered", at: ["raise", rawAt(0.4)] },
+  // gather reaches 1 (GATHER) until the descent begins (DESCEND).
+  { id: "mandala", at: ["raise", rawAt(0.54)], to: ["raise", rawAt(DESCEND[0])] },
+  // The river of light reaches the foundation (toValley ends).
+  { id: "foundation", at: ["raise", 0.84] },
+  { id: "chorten", at: ["raise", 1] },
+  { id: "noon", at: ["noon", 1] },
+  { id: "lights", at: ["lights", 1] },
+  // The search, while its words are fully shown.
+  { id: "explore", at: ["explore", 0.1], to: ["explore", 0.92] },
+  { id: "stone", at: ["many", 0.42] },
+  // All 108 at the end, while its words are shown and after.
+  { id: "end", at: ["many", 0.88], to: ["many", 1] },
+];
 
 /* A jump: the story moved more than this many screens in one frame (a link,
    the inscription's button, a refresh's restore, the scrollbar flung). The
    camera's follow cuts to its place then, rather than flying the story. A
    resize that keeps the reader's place is not a jump. */
 const JUMP_SCREENS = 1.5;
-
-/** Scroll the page to y at once, through Lenis when it drives the wheel (so
-    its next step does not carry the page back to where it was going). */
-const scrollPageTo = (y: number) => {
-  const lenis = window.__lenis;
-  if (lenis) {
-    lenis.resize();
-    lenis.scrollTo(y, { immediate: true, force: true });
-  } else window.scrollTo({ top: y, behavior: "instant" });
-};
 
 export function createStageController(root: HTMLElement, recordId = "gr-record") {
   const els = Object.fromEntries(
@@ -148,12 +182,42 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
     // (Past the story's end, among the names, the place is kept in pixels
     // past its end: the names do not scale with the screen.)
     const y = place > 1 ? yAtPlace(1) + over : yAtPlace(place);
-    if (Math.abs(y - window.scrollY) >= 1) scrollPageTo(y);
+    if (Math.abs(y - window.scrollY) >= 1) {
+      window.__lenis?.resize();
+      cutPage(y);
+    }
   };
   sync();
 
   /** The scroll position at chapter k's progress q (0..1). */
   const yAt = (k: Chapter, q: number) => yAtPlace(geo[k].top + q * Math.max(1 / len, geo[k].h - scr));
+
+  /** The resting places, in scroll positions, and where the story ends
+      (beyond it, among the names, the scroll is free). Measured when asked
+      (as a gesture starts and ends), kept until the layout changes. */
+  let map: (StageMap & { key: string }) | null = null;
+  const stageMap = (): StageMap => {
+    const vh = stableHeight();
+    const key = `${window.innerWidth}x${vh}x${len}x${top}`;
+    if (map?.key === key) return map;
+    const zones: Zone[] = [];
+    const gap = REST_GAP * vh;
+    for (const b of BEATS) {
+      const from = Math.round(yAt(...b.at));
+      const to = b.to ? Math.round(yAt(...b.to)) : from;
+      const last = zones[zones.length - 1];
+      if (last) {
+        const n = Math.ceil((from - last.to) / gap);
+        for (let i = 1; i < n; i++) {
+          const y = Math.round(last.to + ((from - last.to) * i) / n);
+          zones.push({ id: `${last.id.split("~")[0]}~${i}`, from: y, to: y });
+        }
+      }
+      zones.push({ id: b.id, from, to });
+    }
+    map = { key, zones, end: Math.round(yAt("many", 1)), vh };
+    return map;
+  };
 
   /** Each chapter's progress, 0..1 (raise retimed onto the beats table), as
       of the last read. */
@@ -246,5 +310,5 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
     };
   };
 
-  return { p, sync, read, yAt };
+  return { p, sync, read, yAt, stageMap };
 }

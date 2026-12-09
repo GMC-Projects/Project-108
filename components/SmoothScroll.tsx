@@ -20,7 +20,7 @@
  */
 
 import { useEffect } from "react";
-import Lenis from "lenis";
+import Lenis, { type VirtualScrollData } from "lenis";
 import "lenis/dist/lenis.css";
 
 declare global {
@@ -38,6 +38,15 @@ const SCROLL_KEYS = new Set([
   "End",
   " ",
 ]);
+
+/* A page may look at each wheel event before Lenis takes it (/gratitude's
+   settling, stage/settle.ts, as 108bt-web's hookWheel): it may shorten the
+   event's deltaY, or take it (return false). */
+type WheelHook = (data: VirtualScrollData) => boolean | void;
+let wheelHook: WheelHook = () => true;
+export function hookWheel(hook: WheelHook | null) {
+  wheelHook = hook || (() => true);
+}
 
 /** lerp: how much of the way the page goes each frame (lower glides more);
     wheelMultiplier: how far a notch goes. The defaults are the home page's;
@@ -71,7 +80,8 @@ export default function SmoothScroll({
         !!node.closest?.('dialog, [role="dialog"], [aria-modal="true"]'),
       // A modal locks the page with body overflow:hidden; leave the wheel
       // alone then, or the page would glide underneath it.
-      virtualScroll: () => document.body.style.overflow !== "hidden",
+      virtualScroll: (data) =>
+        document.body.style.overflow !== "hidden" && wheelHook(data) !== false,
     });
     window.__lenis = lenis;
 
