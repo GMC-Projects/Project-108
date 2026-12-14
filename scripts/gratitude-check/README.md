@@ -60,8 +60,10 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
 - `scroll/analyse.mjs` `[file]` — from a pace run: degrees of view change per screen, dead and rushed stretches, kinks, run-on after input; for step runs, scroll and camera 10/50/90/99% times. Same steps as pace.
   `node --experimental-strip-types scripts/gratitude-check/scroll/analyse.mjs DIR/pace-wheel.json`
 - `scroll/checks.mjs` `[dev]` — Audit B checks: flick, reverse, scrollbar, keyboard, link, refresh, resize, reduced, touch, webkit (camera jumps, where it rests, landing error, first frame after refresh). Steps **2a** (refresh, link), **2b** (resize), **2c** (flick, keyboard, link), **18** (reduced).
-  Since step 2c the story settles on resting places. The flick here is 10 equal 400 px wheel events, which the settling reads as a mouse wheel kept turning (108bt's steady-wheel rule: held 260 ms against a place, it goes on), so it resting two places on is expected. A trackpad flick, which fades, stops at the first place (`docs/gratitude-audit/runs/2026-12-08-step2c/flick-prod.mjs … fade`).
+  Since step 2c the story settles on resting places. The flick here is 10 equal 400 px wheel events, which the settling reads as a mouse wheel kept turning (108bt's steady-wheel rule: held 260 ms against a place, it goes on), so it resting two places on is expected. A trackpad flick, which fades, stops at the first place (`scroll/flick.mjs`, below).
   `node --experimental-strip-types scripts/gratitude-check/scroll/checks.mjs --url http://localhost:3006/gratitude [--only refresh,resize] [--out DIR]`
+- `scroll/flick.mjs` `[prod]` — flicks on a production build, each run in a fresh page: wheel event times, long tasks, frame gaps, where the page rests. `--mode fade` (default) is a trackpad flick shaped like 108bt-web's own test; each of its three flicks should stop at the next resting place. `--mode steady` is the kit's 10 × 400 px flick (rests two places on, as above). Steps **2c**, **2d**, **8**.
+  `node scripts/gratitude-check/scroll/flick.mjs --url http://localhost:3005/gratitude [--mode fade|steady] [--runs 3] [--out DIR]`
 
 ## Lights
 

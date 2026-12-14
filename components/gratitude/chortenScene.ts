@@ -47,6 +47,7 @@ import { lightBuffers, buildLights, buildTrails } from "./lights/lights";
 import { seatCrowd } from "./crowd/seats";
 import { buildPeople } from "./crowd/people";
 import { createRig } from "./camera/rig";
+import { canvasFits, largeHeight } from "./stage/viewport";
 import { buildFireflies, createPointerFx } from "./fx/pointer";
 
 export { ATTRIBUTION };
@@ -594,12 +595,27 @@ export async function createChortenScene(
   let wide = true;
 
   // QUALITY (core/quality.ts) and the renderer's part of resize() (core/resize.ts).
-  const governor = createQuality(camera, resize);
+  const governor = createQuality(camera, sized);
   const sizing = createResize({ renderer, composer, sharpness, pr, materials });
 
+  // The canvas's size in CSS px, as last set. A window's resize sizes it
+  // afresh only when it no longer fits (stage/viewport.ts canvasFits): a
+  // phone's bars sliding leave it, and the picture, as they are. Its height
+  // is the large viewport's (108bt's 100lvh), so it reaches under the bars.
+  let cw = 0;
+  let ch = 0;
   function resize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    if (!canvasFits(cw, ch)) sized(true);
+  }
+  // The governor's steps keep the size and change only the sharpness.
+  function sized(measure = false) {
+    if (measure || !cw) {
+      cw = window.innerWidth;
+      ch = Math.max(window.innerHeight, largeHeight());
+      canvas.style.height = `${ch}px`;
+    }
+    const w = cw;
+    const h = ch;
     sizing.size(w, h, governor.quality);
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 56 : 40;

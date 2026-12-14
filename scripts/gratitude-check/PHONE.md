@@ -74,3 +74,18 @@ Avg and p95 are frame times in ms; the snippet prints both. Targets are from 07-
 | Any reload, crash or white screen? | | |
 
 The positions are today's chapters. Once step 8 switches to the 7-stage table, re-label the rows by stage (start, middle and end of each 3D stage, and one reading in each 2D hold).
+
+## 6. Step 20: what only a real device can show
+
+Chromium's phone emulation has no sliding browser bars (100svh, 100lvh and the window's height all change together) and no real touch or trackpad momentum, so the build steps could not check these. Check each on the iPhone (Safari) and the Android (Chrome), and the trackpad on a Mac.
+
+| From | Check | iPhone | Android |
+|---|---|---|---|
+| 2b | Scroll slowly so the address bar slides away and back, at the mandala (raise 0.5) and with a card open (explore 0.5): the story's place does not move, the words do not jump. | | |
+| 2c | Touch: a short swipe and a hard flick each come to rest on the next resting place; the finger's own drag is never held back; no frame jumps. | | |
+| 2c | Trackpad (Mac, two-finger flick, light and hard): stops at the first resting place, as the headless fading flick does (`scroll/flick.mjs`). | (Mac) | |
+| 2c | Scrollbar: drag it and let go; the page settles on a place after release. | (Mac) | |
+| 2d | While the bar slides: no stutter, the picture does not stretch or re-frame, and no strip of background shows at the top or bottom. With the inspector's timeline running, no canvas resize during the slide. | | |
+| 2d | The sticky words keep one height while the bar slides (they sit up to a bar's height above the bottom edge when the bar is hidden, as on 108bt). | | |
+| 2d | Turn the phone at raise 0.5 and with a card open: one resize, the place and the card kept, the picture fills the screen. | | |
+| 2d | Open the search's keyboard (explore 0.5): the picture does not resize or stretch; on closing it, no gap. | | |
