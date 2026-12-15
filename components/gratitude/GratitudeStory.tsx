@@ -163,9 +163,43 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
     let lastDrawn = 0;
     const woke = () => {
       lastInput = performance.now();
+      if (!raf && !disposed) raf = requestAnimationFrame(loop);
     };
     const INPUTS = ["scroll", "wheel", "pointermove", "pointerdown", "touchstart", "keydown"] as const;
     for (const k of INPUTS) window.addEventListener(k, woke, { passive: true });
+
+    /* The GPU taken away (a phone under memory pressure, a driver reset), as
+       108bt-web's scene.js has it: the scene is no longer drawn, and the loop
+       stops once the scroll is still (it wakes for input, to step the eased
+       wheel). In the canvas's place, a still maroon ground (.gr-lost), never
+       the white of a lost canvas. When the context is back, three.js rebuilds
+       the scene in place, and it returns where the scroll is, cut there, and
+       only then the canvas shows again. Lost again within 30 s of coming
+       back, it is let go, and the ground stays. */
+    let lost = false;
+    let gaveUp = false;
+    let backAt = -Infinity;
+    let returning = false;
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      lost = true;
+      returning = false;
+      root.classList.add("gr-lost");
+      if (performance.now() - backAt < 30000) {
+        gaveUp = true;
+        sceneRef.current?.dispose();
+        sceneRef.current = null;
+      }
+    };
+    const onRestored = () => {
+      if (gaveUp) return;
+      lost = false;
+      returning = true;
+      backAt = performance.now();
+      woke();
+    };
+    canvas.addEventListener("webglcontextlost", onLost);
+    canvas.addEventListener("webglcontextrestored", onRestored);
     /* The page's one frame loop. It steps the eased wheel first (Lenis has
        no loop of its own here: SmoothScroll's `driven`), then reads the
        story from the scroll that leaves, then draws the scene. As 108bt-web's
@@ -179,6 +213,10 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       }
       // (Our own glide, where Lenis is off: stepped here, never by a loop of its own.)
       if (glide.frame(now)) lastInput = now;
+      if (lost && !filming && now - lastInput > 500) {
+        raf = 0;
+        return;
+      }
       const resting = !filming && now - lastInput > REST_MS;
       if (resting && now - lastDrawn < 1000 / 30 - 4) {
         raf = requestAnimationFrame(loop);
@@ -194,14 +232,19 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       exploringRef.current = stage.p.explore > 0 && stage.p.explore < 1;
       paintLines(stage.p.timeline, dt);
       const scene = sceneRef.current;
-      if (scene && !document.hidden) {
+      if (scene && !document.hidden && !lost) {
         scene.frame({
           ...story,
+          cut: story.cut || returning,
           time,
           dt: reduce ? 0 : dt,
           hold: exploringRef.current && selectedRef.current > 0,
           resting,
         });
+        if (returning) {
+          returning = false;
+          root.classList.remove("gr-lost");
+        }
       }
       if (!filming) raf = requestAnimationFrame(loop);
     };
@@ -286,6 +329,8 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
       disposed = true;
       stageRef.current = null;
       cancelAnimationFrame(raf);
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
       window.removeEventListener("resize", onResize);
       for (const k of INPUTS) window.removeEventListener(k, woke);
       window.removeEventListener("pointerup", onUp);

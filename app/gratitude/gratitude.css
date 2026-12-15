@@ -37,6 +37,22 @@
 .gr-story {
   position: relative;
 }
+/* The GPU lost (GratitudeStory.tsx): in the canvas's place, its own still
+   maroon ground, never the white of a lost canvas. */
+.gr-story.gr-lost .gr-stage {
+  visibility: hidden;
+}
+.gr-story.gr-lost::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: radial-gradient(
+    ellipse at 60% 40%,
+    var(--maroon-deeper) 0%,
+    var(--maroon-night) 70%
+  );
+}
 .gr-ch {
   position: relative;
   z-index: 1;

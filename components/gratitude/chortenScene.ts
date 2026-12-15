@@ -106,6 +106,12 @@ const CHORTEN_H = HS * WALK;
 
 const NIGHT = 0x0d0408; // the page's maroon-night
 
+/* How many scenes draw on each canvas. A canvas has one WebGL context
+   whatever asks for it, so in development, where React mounts the page twice
+   on the same canvas, two scenes share it for a moment: the context is let
+   go only by the last to leave. */
+const onCanvas = new WeakMap<HTMLCanvasElement, number>();
+
 export async function createChortenScene(
   canvas: HTMLCanvasElement,
   contributorCount: number,
@@ -137,6 +143,7 @@ export async function createChortenScene(
   } = await loadValley(valleyUrl);
 
   const { small, renderer, sharpness, pr } = createRenderer(canvas, NIGHT);
+  onCanvas.set(canvas, (onCanvas.get(canvas) ?? 0) + 1);
 
   const {
     heroGltf,
@@ -326,7 +333,7 @@ export async function createChortenScene(
   const foot = feet[CHORTEN];
   solo.uSoloAt.value.copy(foot);
 
-  const { m4, rows, hero1, heroMat, BASE_M, TALL_M, nearMat, stupaMat, placeRow, keyLight, fillLight, chortenAt } = buildChortens({
+  const { m4, rows, hero1, heroMat, BASE_M, TALL_M, nearMat, stupaMat, placeRow, keyLight, fillLight, chortenAt, env } = buildChortens({
     heroGltf,
     nearGltf,
     rowGltf,
@@ -399,7 +406,7 @@ export async function createChortenScene(
     materials,
   });
 
-  const { shadowMaps, shadeRow, snaps, groundTargets, groundSnap } = createShadows({
+  const { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw } = createShadows({
     foot,
     footHalf,
     rows,
@@ -745,9 +752,76 @@ export async function createChortenScene(
   const tmp = new THREE.Vector3();
   const ease = (t: number) => t * t * (3 - 2 * t);
 
+  /* Let go of every GPU object the scene has: when the page is left, and
+     when the context is lost. */
+  const release = () => {
+    /* Everything the scene made or loaded, found where it is used as well
+       as in the lists it was built into: every mesh's geometry and
+       material in the scene and in the loaded models, and every texture
+       those materials hold, three's own uniforms included (the 16 x 16
+       lighting table three.js 0.186 makes once for all renderers, whose
+       listener would otherwise keep this renderer, and its context, alive). */
+    const geos = new Set(geometries);
+    const mats = new Set(materials);
+    const texs = new Set(textures);
+    const instanced = new Set<THREE.InstancedMesh>();
+    const gather = (root: THREE.Object3D) =>
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) geos.add(m.geometry);
+        // (Their per-instance buffers are their own, not the geometry's.)
+        if ((o as THREE.InstancedMesh).isInstancedMesh) instanced.add(o as THREE.InstancedMesh);
+        for (const mm of ([] as THREE.Material[]).concat(m.material ?? [])) mats.add(mm);
+      });
+    gather(scene);
+    for (const g of [gltf, figGltf, figFarGltf, figDistantGltf, heroGltf, nearGltf, rowGltf, peaksGltf, spotGltf, plinthGltf, grassGltf])
+      gather(g.scene);
+    const isTex = (v: unknown): v is THREE.Texture => !!(v as THREE.Texture | null)?.isTexture;
+    for (const m of mats) {
+      for (const v of Object.values(m)) if (isTex(v)) texs.add(v);
+      const used: Record<string, THREE.IUniform> = {
+        ...(m as THREE.ShaderMaterial).uniforms,
+        ...(renderer.properties.get(m) as { uniforms?: Record<string, THREE.IUniform> }).uniforms,
+      };
+      for (const u of Object.values(used))
+        for (const v of ([] as unknown[]).concat(u?.value)) if (isTex(v)) texs.add(v);
+    }
+    for (const t of texs) t.dispose();
+    for (const g of geos) g.dispose();
+    for (const m of instanced) m.dispose();
+    for (const m of mats) m.dispose();
+    for (const rt of groundTargets) rt.dispose();
+    for (const rt of shadowMaps) rt.dispose();
+    env.dispose();
+    bloom.dispose();
+    bokeh.dispose();
+    bokehHalf.dispose();
+    bokehMix.dispose();
+    (bokehMix.material as THREE.ShaderMaterial).dispose();
+    grade.dispose();
+    composer.dispose();
+  };
+
+  /* The GPU taken away (a phone under memory pressure, a driver reset).
+     Everything is let go as the context goes: its GL objects belong to that
+     context, and freed later, once it is back, three.js would delete them
+     from the new one ("object does not belong to this context"). three.js
+     keeps every geometry's and texture's data and uploads them again as they
+     are next drawn; what was only ever drawn on the GPU (the chortens' env
+     map, the shadows and the ground's pictures) is drawn again here. The
+     page stops calling frame() meanwhile (GratitudeStory.tsx). */
+  const onLost = () => release();
+  const onRestored = () => {
+    env.remake();
+    redraw();
+  };
+  canvas.addEventListener("webglcontextlost", onLost);
+  canvas.addEventListener("webglcontextrestored", onRestored);
+
   return {
     resize,
     frame(s) {
+      if (renderer.getContext().isContextLost()) return;
       // (Only frames drawn at the page's own pace, not filmed ones.)
       // (Not while resting: its frames are spaced on purpose.)
       if (s.dt > 0 && !s.resting) governor.watchFrames();
@@ -1258,23 +1332,20 @@ export async function createChortenScene(
       dragging = on;
     },
     dispose() {
-      for (const g of geometries) g.dispose();
-      for (const m of materials) m.dispose();
-      for (const t of textures) t.dispose();
-      for (const rt of groundTargets) rt.dispose();
-      for (const rt of shadowMaps) rt.dispose();
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
       window.removeEventListener("pointermove", onPointer);
       document.documentElement.removeEventListener("pointerleave", onPointerOut);
       window.removeEventListener("touchstart", onTouchStart);
       window.removeEventListener("touchmove", onTouchMove);
-      bloom.dispose();
-      bokeh.dispose();
-      bokehHalf.dispose();
-      bokehMix.dispose();
-      (bokehMix.material as THREE.ShaderMaterial).dispose();
-      grade.dispose();
-      composer.dispose();
+      release();
       renderer.dispose();
+      // The context itself, now, not whenever it is collected: a return to
+      // the page makes one new context, not one more.
+      const left = (onCanvas.get(canvas) ?? 1) - 1;
+      onCanvas.set(canvas, left);
+      if (left === 0 && !renderer.getContext().isContextLost()) renderer.forceContextLoss();
+      if (process.env.NODE_ENV !== "production") delete (window as unknown as { __grScene?: object }).__grScene;
     },
   };
 }

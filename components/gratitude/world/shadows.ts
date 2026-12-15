@@ -65,6 +65,9 @@ export function createShadows({
   // (Counts each time the shadows are drawn again: the grass's pictures of
   // the ground are taken again after them.)
   let shadeCount = 0;
+  // (Each pass's "drawn as" key, cleared to draw it again: after the GPU
+  // context is lost and restored, every texture here comes back empty.)
+  const forget: (() => void)[] = [];
   {
     const drop = Math.max(
       0,
@@ -150,6 +153,7 @@ export function createShadows({
     // (Under a metre of softening: the edge soft, the chorten's shape kept.)
     const SOFT = 0.12 / ((x1 - x0) / N);
     let key = "";
+    forget.push(() => (key = ""));
     shadeRow = () => {
       const shown = shadowPairs.filter(([src]) => src.visible);
       const m = night.uMoon.value as THREE.Vector3;
@@ -242,6 +246,7 @@ export function createShadows({
     cam.lookAt(cx, top - 10, cz);
     cam.updateMatrixWorld();
     let key = "";
+    forget.push(() => (key = ""));
     snaps.push(() => {
       const p = camera.position;
       if (
@@ -281,5 +286,9 @@ export function createShadows({
       uGroundBox: { value: new THREE.Vector4(x0, z0, x1, z1) },
     };
   };
-  return { shadowMaps, shadeRow, snaps, groundTargets, groundSnap };
+  /** Draw every pass again before the next frame (a restored context). */
+  const redraw = () => {
+    for (const f of forget) f();
+  };
+  return { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw };
 }

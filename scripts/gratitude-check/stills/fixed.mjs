@@ -25,6 +25,14 @@
 // Compare two runs' folders with a pixel diff: identical code gives identical files, as long
 // as both runs take the same points in the same order. The page's `time` adds up over every
 // shot, so a still depends on the shots before it (raise:0.5 alone is not raise:0.5 fifth).
+// --returns N: after the shots, leave to the home page and come back N times (the page's own
+// home link, then history Back, client-side as memory.mjs does), then take the same shots
+// again, named return<N>-<tag>-...: a return visit must look the same as the first. The
+// page's `time` and the scene start again with each visit; Math.random is seeded again
+// before the last Back, so the new scene draws the same numbers the first one did.
+// On production the dev hooks are missing: run it against a build with them on (step 3's
+// report: the guards `process.env.NODE_ENV !== "production"` in components/gratitude set to
+// true in a scratch clone, nothing else changed).
 import { chromium, devices } from "playwright";
 import { join } from "node:path";
 import { parseArgs, needUrl, outDir, pointList, GPU, slug } from "../lib.mjs";
@@ -44,6 +52,13 @@ delete ctxOpts.defaultBrowserType;
 const context = await browser.newContext(ctxOpts);
 const page = await context.newPage();
 page.on("pageerror", (e) => console.error("page error:", e.message));
+const seed = () => {
+  let s = 0x9e3779b9;
+  Math.random = () => {
+    s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+};
 await page.addInitScript(() => {
   let s = 0x9e3779b9;
   Math.random = () => {
@@ -62,6 +77,7 @@ await page.goto(url);
 await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
 await page.waitForTimeout(Number(opts.wait ?? 12000));
 
+const shoot = async (prefix) => {
 for (const [chapter, p] of points) {
   const y = await page.evaluate(([ch, at]) => {
     const c = document.querySelector(`[data-ch="${ch}"]`);
@@ -88,8 +104,28 @@ for (const [chapter, p] of points) {
     return hide();
   }, [y, settle]);
   if (!hid) throw new Error("window.__grScene not set: is this the dev server?");
-  const name = `${tag}-${chapter}-${p}.png`;
+  const name = `${prefix}${tag}-${chapter}-${p}.png`;
   await page.screenshot({ path: join(out, name), type: "png" });
   console.log(join(out, name));
 }
+};
+await shoot("");
+
+const returns = Number(opts.returns ?? 0);
+for (let r = 1; r <= returns; r++) {
+  // (The old scene's hooks would otherwise still answer until the new one sets its own.)
+  await page.evaluate(() => { delete window.__grFrame; delete window.__grLeavesHidden; });
+  const link = await page.$("a.home-link, a[href='/']");
+  if (!link) throw new Error("no home link");
+  await link.click();
+  await link.dispose();
+  await page.waitForFunction(() => !location.pathname.endsWith("/gratitude"), null, { polling: 200 });
+  await page.waitForTimeout(3000);
+  if (r === returns) await page.evaluate(`(${seed})()`);
+  await page.goBack();
+  await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
+  console.log(`return ${r}: back at ${await page.evaluate(() => location.pathname)}`);
+  await page.waitForTimeout(Number(opts.wait ?? 12000));
+}
+if (returns) await shoot(`return${returns}-`);
 await browser.close();

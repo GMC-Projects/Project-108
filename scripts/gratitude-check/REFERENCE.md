@@ -68,6 +68,19 @@ Negative savings are noise where the part is barely drawn. The frame interval du
 
 ‡ three.js 0.186 (7 December 2026, commit a6e567e) adds one texture per WebGL context: its 1 KB lookup table for lighting (16 × 16, RG16F). So there are 51 textures after the 12 points, and 52, 63, 74 after visits 1, 2, 3, because each leaked context keeps its own copy. Contexts are still 2, 3, 4, and texture MB is unchanged. Step 3's target on 0.186: 51 textures and 1 WebGL context after the third visit.
 
+**Since step 3 (14 December 2026): no leak.** `memory/memory.mjs --visits 10 --walk 1` (the 12 points walked again after each return), production:
+
+| | HEAD before step 3 | Since step 3 |
+|---|---|---|
+| Live textures after the 12 points | 51 (361.5 MB) | **51** (361.5 MB) |
+| Live textures after visits 1, 3, 10 (12 points walked each time) | 60, 84, 161 (401, 565, 1,039 MB) | **49–51** every visit (334–362 MB) |
+| While away (Home) after visits 1, 3, 10 | 11, 33, 110 textures (68, 203, 678 MB) | **0** |
+| Live buffers after the 12 points; after visits 1, 3, 10 | 317; 443, 695, 1,577 | **313**; 313, 313, 313 (0 while away) |
+| Live WebGL contexts after visits 1, 3, 10 | 2, 4, 11 | **1** (0 while away) |
+| JS heap after GC, back after visits 1, 3, 10 (`memory/heap.mjs`, nothing of the kit in the page) | 13.9, 15.7, 21.0 MB (+0.8 MB a visit) | 13.7, 14.2, 15.6 MB |
+
+"Live" counts only objects whose context is not lost (`texLive`, `bufsLive`, README). 49 or 51 on return follows the quality governor: the lens's two targets exist only while it is on (see * above). three.js never deletes the four 1×1 placeholder textures it makes per context; they go with the context, which is now lost on leaving (`forceContextLoss`), so they are not counted as live.
+
 ## Load (`load/load.mjs --mode phone`, production, iPhone 15, Fast 4G, 4× CPU)
 
 | | Value |

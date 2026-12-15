@@ -89,3 +89,7 @@ Chromium's phone emulation has no sliding browser bars (100svh, 100lvh and the w
 | 2d | The sticky words keep one height while the bar slides (they sit up to a bar's height above the bottom edge when the bar is hidden, as on 108bt). | | |
 | 2d | Turn the phone at raise 0.5 and with a card open: one resize, the place and the card kept, the picture fills the screen. | | |
 | 2d | Open the search's keyboard (explore 0.5): the picture does not resize or stretch; on closing it, no gap. | | |
+| 3 | Leave to Home and come back ten times (the page's Home link, then Back): the story still opens smoothly each time, no white flash, no reload; Safari's Web Inspector (Graphics) or Chrome's `chrome://gpu` shows one WebGL context. | | |
+| 3 | A real context loss: switch to several heavy apps or tabs and back (iOS drops a background page's GPU memory under pressure), or on Android open `chrome://gpuclean` in another tab, at raise 0.5 and explore 0.5. While it is lost: the maroon ground, never white, and the page still scrolls. When it is back: the same place and chapter, no error text. | | |
+| 3 | The same with Reduced Motion on (iOS: Settings > Accessibility > Motion; Android: Remove animations). | | |
+| 3 | After a context loss, the first frame back re-uploads every texture (about 360 MB on a desktop, less on a phone): note any long freeze on that frame. | | |

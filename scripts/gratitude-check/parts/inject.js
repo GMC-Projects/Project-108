@@ -23,6 +23,19 @@
     frames: [], cur: null, progPart: new Map(), bufPart: new Map(), compiles: [], uploads: [],
     tex: new Map(), bufs: new Map(), rbs: new Map(), ext: null, contexts: 0, hidden: () => window.__cHide || new Set(),
   });
+  // Every WebGL context the page asks for; live = not lost (forceContextLoss, or the GPU's).
+  st.ctxs = new Set();
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (...a) {
+    const c = getContext.apply(this, a);
+    if (c && /webgl/.test(a[0])) st.ctxs.add(c);
+    return c;
+  };
+  st.liveContexts = () => [...st.ctxs].filter((g) => !g.isContextLost()).length;
+  // Which context made each texture, buffer and renderbuffer: a lost context frees all of
+  // its own, whether or not each was deleted. live(map) = the keys whose context is not lost.
+  const owner = new WeakMap();
+  st.live = (map) => [...map.keys()].filter((k) => !owner.get(k)?.isContextLost());
   const P = WebGL2RenderingContext.prototype;
   const srcOf = new WeakMap();
   const shadersOf = new WeakMap();
@@ -70,7 +83,7 @@
   let activeUnit = 0;
   wrap("activeTexture", function (a) { activeUnit = a[0]; });
   wrap("bindTexture", function (a) { boundTex.set(`${activeUnit}:${a[0]}`, a[1]); });
-  wrap("createTexture", null, function (a, t) { st.tex.set(t, { w: 0, h: 0, fmt: 0, levels: 0, bytes: 0, label: "" }); });
+  wrap("createTexture", null, function (a, t) { owner.set(t, this); st.tex.set(t, { w: 0, h: 0, fmt: 0, levels: 0, bytes: 0, label: "" }); });
   wrap("deleteTexture", function (a) { st.tex.delete(a[0]); });
   const bpp = (internal, gl) => {
     const m = { 0x8058: 4, 0x8C43: 4, 0x881A: 8, 0x8814: 16, 0x822F: 4, 0x8230: 8, 0x8229: 1, 0x822B: 2, 0x81A6: 4, 0x8CAC: 4, 0x88F0: 4, 0x8D62: 2, 0x8C3A: 4, 0x8051: 3, 0x8C41: 3, 0x1908: 4, 0x1907: 3, 0x1909: 1, 0x190A: 2, 0x1906: 1 };
@@ -119,10 +132,10 @@
   // buffers
   let boundBuf = new Map();
   wrap("bindBuffer", function (a) { boundBuf.set(a[0], a[1]); });
-  wrap("createBuffer", null, function (a, b) { st.bufs.set(b, 0); });
+  wrap("createBuffer", null, function (a, b) { owner.set(b, this); st.bufs.set(b, 0); });
   wrap("deleteBuffer", function (a) { st.bufs.delete(a[0]); });
   wrap("bufferData", function (a) { const b = boundBuf.get(a[0]); if (b) st.bufs.set(b, typeof a[1] === "number" ? a[1] : a[1]?.byteLength ?? 0); });
-  wrap("createRenderbuffer", null, function (a, r) { st.rbs.set(r, 0); });
+  wrap("createRenderbuffer", null, function (a, r) { owner.set(r, this); st.rbs.set(r, 0); });
   wrap("deleteRenderbuffer", function (a) { st.rbs.delete(a[0]); });
   let boundRb = null;
   wrap("bindRenderbuffer", function (a) { boundRb = a[1]; });

@@ -66,8 +66,8 @@ export function buildChortens({
      runs far past it, for tone-mapped scenes, and blew the whitewash out on
      a real GPU). On the materials themselves: a material's envMapIntensity
      scales only its own envMap, not the scene's. */
-  const roomEnv = (() => {
-    const envScene = new THREE.Scene();
+  const envScene = new THREE.Scene();
+  {
     const sphere = new THREE.SphereGeometry(10, 32, 16);
     const pos = sphere.getAttribute("position");
     const col = new Float32Array(pos.count * 3);
@@ -97,17 +97,39 @@ export function buildChortens({
     );
     glow.position.set(0, 1.5, -9);
     envScene.add(glow);
+  }
+  const envMeshes = envScene.children as THREE.Mesh[];
+  // (Its meshes' buffers let go once it is drawn; three uploads them again
+  // if it is drawn again.)
+  const bakeEnv = () => {
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const tex = pmrem.fromScene(envScene, 0.04).texture;
+    const rt = pmrem.fromScene(envScene, 0.04);
     pmrem.dispose();
-    sphere.dispose();
-    return tex;
-  })();
-  textures.push(roomEnv);
+    for (const m of envMeshes) m.geometry.dispose();
+    return rt;
+  };
+  let envTarget = bakeEnv();
+  const roomEnv = envTarget.texture;
+  const envUsers: THREE.MeshStandardMaterial[] = [];
+  /* The env map is drawn once, on the GPU, so a lost and restored context
+     brings it back empty: let go as the context is lost (dispose, below),
+     drawn again once it is back, the same, and handed to the materials that
+     use it. */
+  const env = {
+    remake() {
+      envTarget = bakeEnv();
+      for (const m of envUsers) m.envMap = envTarget.texture;
+    },
+    dispose() {
+      envTarget.dispose();
+      for (const m of envMeshes) (m.material as THREE.Material).dispose();
+    },
+  };
   // Its own material, with the build and the scene's finish added (CHORTEN_*).
   const chortenMat = (from: THREE.MeshStandardMaterial = heroSrc.mat) => {
     const m = from.clone();
     m.envMap = roomEnv;
+    envUsers.push(m);
     m.side = THREE.FrontSide;
     m.envMapIntensity = 0.2;
     const u = {
@@ -249,5 +271,5 @@ export function buildChortens({
   const keyLight = new THREE.DirectionalLight(0xffffff, 1);
   const fillLight = new THREE.HemisphereLight(0xffffff, 0x223322, 1);
   scene.add(keyLight, keyLight.target, fillLight);
-  return { m4, rows, hero1, heroMat, BASE_M, TALL_M, nearMat, stupaMat, placeRow, keyLight, fillLight, chortenAt };
+  return { m4, rows, hero1, heroMat, BASE_M, TALL_M, nearMat, stupaMat, placeRow, keyLight, fillLight, chortenAt, env };
 }

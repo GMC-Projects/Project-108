@@ -104,9 +104,9 @@ export async function loadValley(valleyUrl: string) {
     new THREE.TextureLoader().loadAsync(
       valleyUrl.replace(/valley\.glb$/, "bank-shade.webp"),
     ),
-  ]);
+    // (Its decoder's workers let go however the loading ends.)
+  ]).finally(() => figDraco.dispose());
   const plantsBin = await plantsBinP;
-  figDraco.dispose();
   return {
     gltf,
     figGltf,
@@ -174,9 +174,11 @@ export async function loadModels(valleyUrl: string, renderer: THREE.WebGLRendere
     models.loadAsync(
       `${gratitudeDir}${small ? "grass-patches-mobile.glb" : "grass-patches.glb"}`,
     ),
-  ]);
-  ktx2.dispose();
-  draco.dispose();
+    // (The decoders' workers let go however the loading ends.)
+  ]).finally(() => {
+    ktx2.dispose();
+    draco.dispose();
+  });
   return {
     heroGltf,
     nearGltf,
