@@ -201,6 +201,10 @@ void main() {
 export const CROWD_VERT = /* glsl */ `
 ${DOT}
 uniform float uReveal, uSel, uRot, uPulse, uMinPx, uDotSize, uGrow;
+// The camera's field of view, as dotPx leaves it out (chortenScene's sized()):
+// 1 at the landscape 40 degrees, less at the portrait 56, so a light is the
+// same size in the world on a phone held upright as on a desktop.
+uniform float uProj;
 // A trail: the same lights drawn again a little behind on their flight
 // (uLag, in uGather and uDescend), fainter (uGhost); 0 for the lights themselves.
 uniform float uLag, uGhost;
@@ -226,6 +230,10 @@ varying float vHot;
 varying float vFar;
 // (Held in the hands and seen from beyond the gathering's own shot: 1.)
 varying float vAmber;
+// How much larger the light is than the point it is drawn in, where a point
+// reaches uMaxPx (1 below that): CROWD_FRAG draws its core and halo at their
+// true size, so only the faint outer edge of the halo is cut.
+varying float vSpan;
 // Of each light's way down (e): drawn in to the mandala's centre (to JOINF),
 // out along the river of light to the foundation (to FL), then wound up the
 // chorten's own surface.
@@ -326,7 +334,9 @@ void main() {
   // Held, its glow is drawn from the near side of the orb, along the line of
   // sight (so not moving on screen): the fingers cupped round it, at about its
   // middle, would otherwise cut dark shapes out of the glow.
-  mv.xyz -= normalize(mv.xyz) * 0.026 * (1.0 - smoothstep(0.0, 0.05, up)) * (1.0 - step(0.0001, e));
+  // (The first's too as it flies, its orb carried with it: the orb, in
+  // front of the glow's centre, showed as a dull spot in it.)
+  mv.xyz -= normalize(mv.xyz) * 0.026 * max(1.0 - smoothstep(0.0, 0.05, up), first) * (1.0 - step(0.0001, e));
   gl_Position = projectionMatrix * mv;
   float d = -mv.z;
   float rv = step(0.5, aId) * smoothstep(aRand * 0.8, aRand * 0.8 + 0.2, uReveal);
@@ -337,14 +347,21 @@ void main() {
   // The first light grows only as it rises: in the hands it is one of many.
   float risen = smoothstep(0.0, 0.05, up);
   float firstBig = first * risen * (0.5 + 1.5 * up * (1.0 - step(0.0001, e)));
-  float orb = max(dotPx(d, uSize * (0.8 + aRand * 0.4) * (1.0 + firstBig)), uMinPx * (1.0 + 0.6 * first * risen));
-  float settled = max(dotPx(d, uDotSize * (1.0 + rv * 1.4 + aHit * 2.0 + sel * 4.0)), 1.5);
+  // (The first at one size, not one of the others' random sizes: it is a
+  // different light on a phone, which has fewer, and was a third larger there.)
+  float orbSize = uSize * uProj * mix(0.8 + aRand * 0.4, 1.0, first) * (1.0 + firstBig);
+  float orb = max(dotPx(d, orbSize), uMinPx * (1.0 + 0.6 * first * risen));
+  // (The least a settled light is drawn, in CSS pixels as uMinPx is: 1.5
+  // buffer pixels at sharpness 1.75, the same share of the screen at any.)
+  float settled = max(dotPx(d, uDotSize * uProj * (1.0 + rv * 1.4 + aHit * 2.0 + sel * 4.0)), uMinPx * 0.2857);
   // An orb, at its true size, all the way across, except that once it leaves
   // the hands one passing close by the camera is drawn no larger than a few
   // dozen pixels (only the first keeps its size: it is the subject); drawn in
   // small for the swirl, so it reads as threads of light, not a glare.
   // (Smaller still on the way down, where they arrive close by the camera.)
-  float flyPx = mix(min(orb, uMinPx * mix(14.0, 6.0, step(0.0001, e))), orb, max(first * (1.0 - step(0.0001, e)), 1.0 - smoothstep(0.0, 0.06, up)));
+  float trueSize = max(first * (1.0 - step(0.0001, e)), 1.0 - smoothstep(0.0, 0.06, up));
+  float flyPx = mix(min(orb, uMinPx * mix(14.0, 6.0, step(0.0001, e))), orb, trueSize);
+  vSpan = mix(1.0, max(1.0, orbSize * uScale / d / orb), trueSize);
   gl_PointSize = mix(max(flyPx, settled * 2.0), settled * 1.3, smoothstep(FL - 0.08, FL + 0.08, e));
   gl_PointSize = mix(gl_PointSize, settled, smoothstep(FL + 0.08, 1.0, e));
   // (Steady for the first: the subject should not flicker.)
@@ -355,7 +372,7 @@ void main() {
   // lights from across the valley, not a solid patch of overlapping dots.
   // (In proportion to its size, not softened: there they crowd together on
   // screen and, added up, would glare as solid bars.)
-  float share = clamp(uSize * uScale / d / uMinPx, 0.04, 1.0);
+  float share = clamp(uSize * uProj * uScale / d / uMinPx, 0.04, 1.0);
   // (Far off a light is a few pixels, nearly all its pale core: so its core
   // is taken toward the gold of its halo there, or a gathering reads beige.)
   vFar = (1.0 - share) * (1.0 - up);
@@ -410,10 +427,17 @@ varying float vA;
 varying float vHot;
 varying float vFar;
 varying float vAmber;
+varying float vSpan;
 void main() {
-  float d = length(gl_PointCoord - 0.5);
-  float halo = smoothstep(0.5, 0.0, d);
-  float core = smoothstep(0.24, 0.1, d);
+  // A small core in a Gaussian halo, as 108.bt's fireflies are drawn; both
+  // are shares of the light, which is sized in the world (CROWD_VERT), so
+  // the glow keeps its size against the scene at any sharpness. (r is in
+  // the light's own size; a light cut at the point's largest, vSpan over 1,
+  // has its halo eased out before the point's edge.)
+  float rp = length(gl_PointCoord - 0.5) * 2.0;
+  float r = rp / vSpan;
+  float halo = exp(-r * r * 5.5) * (vSpan > 1.0 ? smoothstep(1.0, 0.7, rp) : 1.0);
+  float core = smoothstep(0.48, 0.2, r);
   vec3 col = mix(mix(uCol, mix(uCore, uCol * 1.25, 0.75 * vFar), core), uHotCol, vHot);
   // (Far off, still held, a deeper amber: added over the grass, its gold ran
   // to a lemon yellow and a gathering read as a patch of flowers, not lamps.)
@@ -422,7 +446,7 @@ void main() {
   // grass, they went dull.)
   vec3 brand = vec3(0.86, 0.64, 0.26);
   col = mix(col, brand * 1.18 * dot(col, vec3(0.3, 0.5, 0.2)) / dot(brand, vec3(0.3, 0.5, 0.2)), 0.85 * vAmber * (1.0 - vHot));
-  gl_FragColor = vec4(col, (halo * halo * 0.85 + core) * vA);
+  gl_FragColor = vec4(col, (halo * 0.85 + core) * vA);
 }`;
 
 /* The people under the lights, seen from afar: each a small dark seated

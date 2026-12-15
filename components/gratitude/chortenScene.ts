@@ -177,7 +177,9 @@ export async function createChortenScene(
     NIGHT,
   });
 
-  const shared = { uTime: { value: 0 }, uScale: { value: 800 } };
+  // (uProj: the field of view's part in a point's size, for the lights; see
+  // CROWD_VERT.)
+  const shared = { uTime: { value: 0 }, uScale: { value: 800 }, uProj: { value: 1 } };
   // The breeze's strength (WIND): none under reduced motion.
   const windU = { value: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1 };
   // Where the pointer meets the ground, and how hard it parts the grass there.
@@ -531,6 +533,17 @@ export async function createChortenScene(
     HS,
     WALK,
   });
+  // (The largest a light is drawn, in CSS pixels: 420, but never past what
+  // the GPU will draw at the starting sharpness, or 1.75 if less. A point is
+  // cut at the GPU's own size in buffer pixels, 511 on a Mac, and so a held
+  // orb's glow, which asks for more, grew on screen as the sharpness fell:
+  // 292 CSS px at 1.75, 409 at 1.25. A light larger than this keeps its
+  // glow's true size all the same: CROWD_FRAG's vSpan.)
+  {
+    const gl = renderer.getContext();
+    const most = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array)[1];
+    crowdMat.uniforms.uMaxPx.value = Math.min(420, most / Math.max(1.75, pr)) * pr;
+  }
   const { seatedMat, figMat, peopleMeshes, PEOPLE_FROM } = buildPeople({
     shared,
     night,
@@ -633,6 +646,9 @@ export async function createChortenScene(
       foot.z + (camera.aspect < 1 ? 15 : 11) * 0.55,
     );
     shared.uScale.value = renderer.getContext().drawingBufferHeight;
+    // (A point's true size is size * height / (2 tan(fov / 2) * depth); the
+    // lights were tuned at the landscape 40 degrees, so that is 1.)
+    shared.uProj.value = Math.tan((20 * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360);
   }
   resize();
   if (process.env.NODE_ENV !== "production") (window as unknown as { __grSetQuality?: (q: number) => void }).__grSetQuality = (q) => governor.setQuality(q);
@@ -925,11 +941,15 @@ export async function createChortenScene(
       // night.)
       for (const l of siteLamps)
         l.intensity = 1.1 * lamps * (1 + 0.6 * swell) * (1 - beamsOn);
-      // (Scaled by the render scale: at the governor's coarser steps the same
-      // glow covers more of the frame, and the mandala's lights ran together.)
-      bloom.strength = (0.55 + 0.3 * swell) * (1 - 0.65 * noonK) * (0.4 + 0.6 * Math.min(1, sizing.drawn));
+      // (The bloom is drawn at a fixed size in CSS pixels, core/post.ts, so
+      // the governor's steps no longer spread it.)
+      bloom.strength = (0.55 + 0.3 * swell) * (1 - 0.65 * noonK);
       // (By day only the brightest bloom: sunlit white stone stays stone.)
       bloom.threshold = 0.84 + 0.12 * noonK;
+      // (The lights' faint haze and their shoulder, by night: core/post.ts,
+      // shaders/post.ts.)
+      (bloom.highPassUniforms as Record<string, THREE.IUniform>).uWarm.value = 1 - noonK;
+      grade.uniforms.uShoulder.value = 1 - noonK;
       crowdMat.uniforms.uBreath.value = s.breath;
       beams.visible = lamps * beamsOn > 0.01;
       // (The other sites' lit slabs go dark as the camera leaves: passing
@@ -1277,7 +1297,7 @@ export async function createChortenScene(
       composer.render(s.dt);
       if (measure) {
         const r = renderer.info.render;
-        (window as unknown as { __grScene?: object }).__grScene = { scene, camera, THREE };
+        (window as unknown as { __grScene?: object }).__grScene = { scene, camera, THREE, composer, renderer };
         (window as unknown as { __grInfo?: object }).__grInfo = { calls: r.calls, triangles: r.triangles, points: r.points, lines: r.lines, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries };
       }
     },

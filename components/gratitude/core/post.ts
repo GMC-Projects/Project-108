@@ -5,11 +5,16 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-// (three 0.169's bloom, kept until step 4a: see the file's header.)
+// (three 0.169's bloom: three 0.186's own, set alike, gives a brighter and
+// wider glow everywhere, the moon's and the noon's included; see the file's
+// header.)
 import { UnrealBloomPass } from "./UnrealBloomPass169.js";
 import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { GRADE } from "../shaders/post";
+
+// The most a light's pixel gives the bloom, in luminance (its threshold is about 1).
+const BLOOM_CAP = 1.5;
 
 export function createPost({
   renderer,
@@ -137,7 +142,48 @@ void main() {
     };
   }
   composer.addPass(bokeh);
+  // The bloom, as it was for all but the lights: their golds, over white,
+  // give it only a faint wide haze (from over about 1, not 0.84), capped
+  // in brightness, and at 0.18 of its strength (uWarm, by night; set each
+  // frame). A light's core, many times white, spread a wide glare in screen
+  // pixels round it: that, not its own halo sized in the world, set the orb's
+  // glow, and so drew it larger on a phone, where the orb is smaller on
+  // screen. The moon, the clouds and the sky bloom as they did.
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.4, 0.84);
+  Object.assign(bloom.highPassUniforms as Record<string, THREE.IUniform>, {
+    uWarm: { value: 1 },
+    uWarmThreshold: { value: 1 },
+    uWarmGain: { value: 0.18 },
+    uCap: { value: BLOOM_CAP },
+  });
+  bloom.materialHighPassFilter.fragmentShader = /* glsl */ `
+uniform sampler2D tDiffuse;
+uniform vec3 defaultColor;
+uniform float defaultOpacity, luminosityThreshold, smoothWidth;
+uniform float uWarm, uWarmThreshold, uWarmGain, uCap;
+varying vec2 vUv;
+void main() {
+  vec4 texel = texture2D(tDiffuse, vUv);
+  float v = luminance(texel.xyz);
+  // (Warm as the grade's shoulder judges it, shaders/post.ts, and over
+  // white: lit stone, under it, blooms as it did.)
+  float hi = max(texel.r, max(texel.g, texel.b));
+  float warm = uWarm * smoothstep(1.0, 1.5, v) * smoothstep(0.05, 0.15, (texel.r - texel.b) / max(hi, 1e-4)) * smoothstep(0.6, 0.85, texel.r / max(hi, 1e-4));
+  float t = mix(luminosityThreshold, uWarmThreshold, warm);
+  texel.rgb *= mix(1.0, uWarmGain * min(1.0, uCap / max(v, 1e-4)), warm);
+  gl_FragColor = mix(vec4(defaultColor.rgb, defaultOpacity), texel, smoothstep(t, t + smoothWidth, v));
+}`;
+  // Drawn at a fixed size in CSS pixels, as it was at a desktop's sharpness
+  // of 1.75, whatever the sharpness: its blur is counted in its own pixels,
+  // so sized with the canvas, a lower sharpness spread the same glow over
+  // more of the screen.
+  {
+    const sizeBloom = bloom.setSize.bind(bloom);
+    bloom.setSize = (w: number, h: number) => {
+      const k = 1.75 / renderer.getPixelRatio();
+      sizeBloom(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+    };
+  }
   composer.addPass(bloom);
   const grade = new ShaderPass(GRADE);
   grade.uniforms.uDeep.value = hex(NIGHT);

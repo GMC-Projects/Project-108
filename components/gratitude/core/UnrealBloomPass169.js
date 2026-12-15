@@ -1,11 +1,13 @@
-/* TEMPORARY: removed in step 4a of the /gratitude rebuild (docs/gratitude-audit/07-synthesis.md §4.2).
+/* Kept by step 4a of the /gratitude rebuild (docs/gratitude-audit/07-synthesis.md §4.2), which was
+   to remove it: set alike, three 0.186's own pass still drew a brighter, wider glow everywhere (the
+   moon's and the noon's too: up to 124 levels apart on Audit A's stills), so the rest of the
+   picture would have changed with the lights. Evidence: docs/gratitude-audit/runs/2026-12-15-step4a/.
 
    three.js 0.169's UnrealBloomPass, kept here so the upgrade to three 0.186 leaves the glow as it
    was. three rewrote this pass by 0.186 (wider kernels with sigma = radius / 3, sampled in pairs;
    the composite times 3 with alpha; a premultiplied blend), which makes every light's halo
-   brighter and wider. Step 4a re-tunes the glow (bloom at a fixed CSS resolution, threshold near
-   1.0) and moves to three's own UnrealBloomPass then: delete this file and import
-   "three/examples/jsm/postprocessing/UnrealBloomPass.js" in core/post.ts.
+   brighter and wider. To move to it later: delete this file and import
+   "three/examples/jsm/postprocessing/UnrealBloomPass.js" in core/post.ts, and re-tune.
 
    Source: three@0.169.0, examples/jsm/postprocessing/UnrealBloomPass.js (MIT licence,
    Copyright 2010-2024 three.js authors), unchanged but for its three relative imports, which now

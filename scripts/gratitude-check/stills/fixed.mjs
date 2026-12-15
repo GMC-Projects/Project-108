@@ -33,6 +33,9 @@
 // On production the dev hooks are missing: run it against a build with them on (step 3's
 // report: the guards `process.env.NODE_ENV !== "production"` in components/gratitude set to
 // true in a scratch clone, nothing else changed).
+// --hide lights: the lights too (every Points whose material has uGather: the crowd's lights
+// and their trails), for stills/diff.py --lights, which then tells the pixels the lights
+// touch from the rest (step 4a).
 import { chromium, devices } from "playwright";
 import { join } from "node:path";
 import { parseArgs, needUrl, outDir, pointList, GPU, slug } from "../lib.mjs";
@@ -83,7 +86,7 @@ for (const [chapter, p] of points) {
     const c = document.querySelector(`[data-ch="${ch}"]`);
     return c.offsetTop + (c.offsetHeight - innerHeight) * at;
   }, [chapter, p]);
-  const hid = await page.evaluate(([top, n]) => {
+  const hid = await page.evaluate(([top, n, lights]) => {
     // The leaves: the scene's one instanced ShapeGeometry. __grScene is set by the first
     // frame drawn, so they are hidden after this point's first frame, long before its shot.
     const hide = () => {
@@ -94,6 +97,12 @@ for (const [chapter, p] of points) {
       sc.traverse((o) => { if (o.isInstancedMesh && o.geometry?.type === "ShapeGeometry") found.push(o); });
       if (found.length !== 1) throw new Error(`expected one leaves mesh, found ${found.length}`);
       found[0].material.visible = false;
+      if (lights) {
+        const pts = [];
+        sc.traverse((o) => { if (o.isPoints && o.material?.uniforms?.uGather) pts.push(o); });
+        if (!pts.length) throw new Error("--hide lights: no lights found");
+        for (const o of pts) o.material.visible = false;
+      }
       window.__grLeavesHidden = true;
       return true;
     };
@@ -102,7 +111,7 @@ for (const [chapter, p] of points) {
       hide();
     }
     return hide();
-  }, [y, settle]);
+  }, [y, settle, String(opts.hide ?? "").split(",").includes("lights")]);
   if (!hid) throw new Error("window.__grScene not set: is this the dev server?");
   const name = `${prefix}${tag}-${chapter}-${p}.png`;
   await page.screenshot({ path: join(out, name), type: "png" });

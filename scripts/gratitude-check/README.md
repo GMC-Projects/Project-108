@@ -30,6 +30,10 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
   - **The falling leaves are hidden.** Through the dev hook `window.__grScene`, from a point's first frame, well before its shot, the kit sets `material.visible = false` on the scene's one instanced `ShapeGeometry`. The page's frame code sets the mesh's own `visible` every frame, so the kit turns off the material instead. The leaves draw from the page-wide `Math.random`, which the dev runtime also draws from a varying number of times, so they fell in different places from run to run (`many 1`, up to 255 levels). Everything else is still drawn. The kit stops with an error if it finds no leaves mesh, or more than one.
   - Proof: HEAD `95111d9` shot twice gives **24 of 24 pixel-identical** (`docs/gratitude-audit/runs/2026-12-04-step1c-kit/`). Stills taken before this fix show the notice and the leaves, so they will not match stills taken with it.
 
+- `stills/fixed.mjs --hide lights` `[dev]` — the same stills with the crowd's lights (and their trails) hidden, for `stills/diff.py --lights`. Step **4a**.
+- `stills/diff.py` `[file]` — pixel difference between two folders of stills: count and largest difference per still, and a sheet per still (A | B | mask | difference ×4). With `--lights B_NOLIGHTS [--lights-a A_NOLIGHTS]` the mask is split: red where the lights touch the pixel, white elsewhere; `outside` counts the white, what changed that is not the lights' glow. Steps **4a**, and the hand-off checks (6b, 10, 11, 14b, 15).
+  `python3 -I scripts/gratitude-check/stills/diff.py A/stills B/stills OUT [--lights B/stills-nolights --lights-a A/stills-nolights]`
+
 ## Frame and size
 
 - `frame/measure.mjs` `[prod]` — average and p95 frame time, JS time, draw calls, triangles, points, pixel ratio at the 12 points; bytes by type and before the first scene frame; first scene frame. Steps **0**, **4b**, **5a**, **6a**, **16**, **20**.
@@ -85,7 +89,7 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
   `node --experimental-strip-types scripts/gratitude-check/lights/dots.mjs DIR/lights-desktop.json && python3 -I scripts/gratitude-check/lights/dots.py DIR/dots-desktop.json`
 - `lights/shoot.mjs` `[dev]` — PNG stills of the lights alone, quality held at 1, with `--dpr` to fake a sharpness level. Steps **4a**, **13**.
   `node scripts/gratitude-check/lights/shoot.mjs --url http://localhost:3006/gratitude --dpr 1.25 [--device "iPhone 15"] [--out DIR] close:0.8@as=orb-held raise:0.1@as=orb-rise`
-- `lights/glow.py` `[file]` — on those stills: clipped-white area and glow radii of the orb. Steps **4a** (clipped < 5% of the disc, half-bright radius within ±5% across sharpness and phone), **13**.
+- `lights/glow.py` `[file]` — on those stills: clipped-white area and glow radii of the orb. Since step 4a, shoot.mjs writes a JSON beside each still (the first light's place on screen, CSS px per world unit, the orb's radius), and glow.py then centres on the first light, counts clipped white within 60 CSS px of it, and gives the radii in world units and as a share of the orb's disc (`clipped_share_of_orb_disc`, `world_glow_halfway`), so a phone compares with a desktop. Steps **4a** (clipped < 5% of the disc, half-bright radius within ±5% across sharpness and phone), **13**.
   `python3 -I scripts/gratitude-check/lights/glow.py DIR/glow.json DIR/orb-held-px125.png DIR/orb-held-phone.png`
 
 ## Interface
@@ -111,4 +115,4 @@ All `[prod]`. Sizes (`phone-portrait`, `phone-landscape`, `tablet`, `laptop`, `d
 - `REFERENCE.md` — the key numbers from today's code, for comparison at each step. Full reference run: `docs/gratitude-audit/runs/reference/`.
 - `PHONE.md` — the real-phone sheet (steps 0 and 20).
 
-Not yet in the kit: step 9's check that every contributor's light sits in the same place on desktop and phone (Audit F's `f-links-lights`), to be written with step 9; and a pixel-diff helper for the river and hand-off checks (steps 6b, 10, 11, 14b, 15).
+Not yet in the kit: step 9's check that every contributor's light sits in the same place on desktop and phone (Audit F's `f-links-lights`), to be written with step 9.
