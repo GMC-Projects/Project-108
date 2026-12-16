@@ -29,6 +29,8 @@ Points per frame (desktop): 26,896; 62,896 during the raise. iPhone 15 emulation
 
 At lights 0.5 and explore 0.5 the governor's pixel ratio varies between runs of the same code, from 1.5 to 1.75 (step 1d: HEAD gave 1.75, 1.71 and 1.71; the moved code gave 1.75, 1.5 and 1.5). The governor follows real frame times, so compare draws and triangles there, not pixel ratio, until step 4b replaces the governor.
 
+**Since step 4b (16 December 2026):** desktop draws at 1.25 at all 12 points, every run (iPhone 15 still 2), the lens follows the shot alone, so draws, triangles and points are the same run to run (close 0.5: always 133 draws). Desktop average over the 12 points 17.1 ms (HEAD the same day 19.9): 16.7 at eight of them; timeline 0.5 17.6, raise 0.8 17.8–18.1, many 0.5 17.4–17.6, many 1 18.6–18.7. GPU memory after the 12 points: textures 346.7 MB, renderbuffers 235.4 MB.
+
 | Download and start | Desktop | iPhone 15 |
 |---|---|---|
 | Total | 16.11 MB | 13.10 MB |

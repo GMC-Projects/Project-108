@@ -1,85 +1,71 @@
-/* The quality governor. Moved verbatim from chortenScene.ts. resize() is the scene's,
-   called on each step; camera is read to tell one shot from another. */
-import * as THREE from "three";
+/* How finely the scene is drawn, from how its frames keep time: 108bt-web's controller
+   (_scene/quality.js), typed, its logic unchanged. Pure, no DOM.
 
-export function createQuality(camera: THREE.Camera, resize: () => void) {
-  /* QUALITY: the page keeps itself smooth on whatever device opens it, as
-     108.bt's does. After a few seconds' settling it averages real frames,
-     ninety at a time: past 21 ms (under about 48 a second) it draws at 0.85
-     of the pixels, down to 0.6 of them (and never under the screen's own:
-     sharpness, above); under 17.5 ms for two such spells running it steps
-     back up. A step it fell back from is not tried again for a minute, so it
-     never see-saws, unless the camera has gone on to another shot (FORGET
-     units off): the page's chapters differ in cost twofold, and a heavy
-     one's step down was held through the light ones after it. Pixels are what the finish costs by: fewer of them is
-     the one change that helps on every device and leaves the picture whole.
-     The lens's blur is off at the lowest. */
-  let quality = 1;
-  let lastNow = 0;
-  let startAt = -1;
-  let changedAt = -Infinity;
-  let fellAt = -Infinity;
-  let failedAt = Infinity; // the share it last fell back from
-  const failedFrom = new THREE.Vector3(); // and where the camera was
-  const FORGET = 8;
+   Every `window` drawn frames are one verdict on their mean. Over `downMs` and the canvas is
+   drawn one `step` coarser; under `upMs` for `goodWindows` verdicts in a row, one step finer,
+   but not back to a size it failed at until `forgiveMs` after its last failure, so it never
+   see-saws. Nothing is judged in the first `warmupMs` (shaders compiling, models arriving), nor
+   for `cooldownMs` after a change. A frame counts for at most 50 ms, and a gap over 250 ms is
+   not a frame (a hidden tab, a stall). A mean, not a median: a 90 Hz screen's frames alternate
+   11 and 22 ms. A fixed quality (`?quality=0.7`) is never changed. */
+
+/** 108bt-web's numbers (_scene/config.js, quality.adapt). Its `min` also has a limit of ours: chortenScene.ts. */
+export const ADAPT = { min: 0.6, max: 1, step: 0.85, downMs: 21, upMs: 17.5, window: 90, goodWindows: 3, warmupMs: 3000, cooldownMs: 4000, forgiveMs: 60000 };
+
+export function createQuality({ min, max, step, downMs, upMs, window, goodWindows, warmupMs, cooldownMs, forgiveMs, fixed = null }: typeof ADAPT & { fixed?: number | null }) {
+  let quality = fixed ?? max;
+  let failedAt = Infinity;
+  let failedWhen = -Infinity;
   let sum = 0;
   let count = 0;
   let good = 0;
-  const setQuality = (q: number) => {
-    quality = Math.max(0.6, Math.min(1, q));
-    resize();
-    if (process.env.NODE_ENV !== "production") (window as unknown as { __grQuality?: number }).__grQuality = quality;
-  };
-  const watchFrames = () => {
-    const now = performance.now();
-    const dt = now - lastNow;
-    lastNow = now;
-    // (Not across a pause: a hidden tab, a stall loading, the first frame.)
-    if (dt <= 0 || dt > 250 || document.hidden) return;
-    if (startAt < 0) startAt = now;
-    if (now - startAt < 3000 || now - changedAt < 4000) {
-      sum = count = 0;
-      return;
-    }
-    sum += Math.min(dt, 50);
-    if (++count < 90) return;
-    const avg = sum / count;
-    sum = count = 0;
-    if (avg > 21) {
-      good = 0;
-      fellAt = now;
-      if (quality <= 0.6 + 1e-6) return;
-      failedAt = quality;
-      failedFrom.copy(camera.position);
-      setQuality(quality * 0.85);
-      changedAt = now;
-      return;
-    }
-    if (avg >= 17.5) {
-      good = 0;
-      return;
-    }
-    if (quality >= 1 - 1e-6 || ++good < 2) return;
-    const next = Math.min(1, quality / 0.85);
-    if (next >= failedAt - 1e-6) {
-      if (now - fellAt < 60000 && camera.position.distanceTo(failedFrom) < FORGET) return;
-      failedAt = Infinity;
-    }
-    good = 0;
-    setQuality(next);
-    changedAt = now;
+  let startedAt = -1;
+  let changedAt = -Infinity;
+  const restart = () => {
+    sum = 0;
+    count = 0;
   };
   return {
     get quality() {
       return quality;
     },
-    get lastNow() {
-      return lastNow;
+    /** One drawn frame, `gap` ms after the last, at time `now`. True when the quality changed. */
+    sample(gap: number, now: number): boolean {
+      if (fixed !== null || gap > 250) return false;
+      if (startedAt < 0) startedAt = now;
+      if (now - startedAt < warmupMs || now - changedAt < cooldownMs) {
+        restart();
+        return false;
+      }
+      sum += Math.min(gap, 50);
+      if (++count < window) return false;
+      const mean = sum / count;
+      restart();
+      if (mean > downMs) {
+        good = 0;
+        // Still too slow at the coarsest: the failure is fresh again, so recovery waits the longer.
+        if (quality <= min + 1e-6) {
+          failedWhen = now;
+          return false;
+        }
+        failedAt = quality;
+        failedWhen = now;
+        quality = Math.max(min, quality * step);
+        changedAt = now;
+        return true;
+      }
+      if (mean >= upMs) {
+        good = 0;
+        return false;
+      }
+      if (quality >= max - 1e-6 || ++good < goodWindows) return false;
+      const finer = Math.min(max, quality / step);
+      if (finer >= failedAt - 1e-6 && now - failedWhen < forgiveMs) return false;
+      if (finer >= failedAt - 1e-6) failedAt = Infinity;
+      quality = finer;
+      good = 0;
+      changedAt = now;
+      return true;
     },
-    set lastNow(v: number) {
-      lastNow = v;
-    },
-    setQuality,
-    watchFrames,
   };
 }

@@ -15,6 +15,8 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
 
 `[dev]` needs the dev server; `[prod]` should be run on production; `[file]` works on a saved JSON or image.
 
+**Pin the quality.** Since step 4b `?quality=1` on the page's address holds the sharpness at its top (a share, 0 to 1, of 1.25 on a desktop, 2 on a phone), so two runs draw the same: `--url "http://localhost:3005/gratitude?quality=1"`. Without it the controller (`core/quality.ts`, 108bt-web's) follows real frame times. Quote the address: `?` is a wildcard in zsh.
+
 ## Stills
 
 - `stills/shoot.mjs` `[dev]` — settled stills (the page's own `__grFrame`) at Audit A's 12 points, desktop 1440×900 @2 by default; `@crop=` and `@cam=` per shot. Not repeatable pixel for pixel (see fixed.mjs below); for crops, set camera views and looking by eye.
@@ -34,10 +36,20 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
 - `stills/diff.py` `[file]` — pixel difference between two folders of stills: count and largest difference per still, and a sheet per still (A | B | mask | difference ×4). With `--lights B_NOLIGHTS [--lights-a A_NOLIGHTS]` the mask is split: red where the lights touch the pixel, white elsewhere; `outside` counts the white, what changed that is not the lights' glow. Steps **4a**, and the hand-off checks (6b, 10, 11, 14b, 15).
   `python3 -I scripts/gratitude-check/stills/diff.py A/stills B/stills OUT [--lights B/stills-nolights --lights-a A/stills-nolights]`
 
+- `stills/crops.py` `[file]` — detail crops from two folders of desktop stills, side by side at 1:1 (face, cloth, gold, text, lights, trees; or your own boxes), with each crop's fine detail as a share of the first's. Step **4b**.
+  `python3 -I scripts/gratitude-check/stills/crops.py A/stills B/stills OUT [--labels "HEAD 1.75,new 1.25"]`
+
 ## Frame and size
 
 - `frame/measure.mjs` `[prod]` — average and p95 frame time, JS time, draw calls, triangles, points, pixel ratio at the 12 points; bytes by type and before the first scene frame; first scene frame. Steps **0**, **4b**, **5a**, **6a**, **16**, **20**.
   `node scripts/gratitude-check/frame/measure.mjs --url http://localhost:3005/gratitude [--device "iPhone 15"] [--out DIR]`
+
+- `frame/governor.mjs` `[file]` — the quality controller on made-up frames: its rules, and with `--ref` the same random frames through 108bt-web's own `quality.js` (0 frames may differ). Step **4b**.
+  `node --experimental-strip-types scripts/gratitude-check/frame/governor.mjs [--ref "<108bt-web>/app/src/app/(public)/_scene/quality.js"]`
+- `frame/steps.mjs` `[prod]` — the controller on the page: frames slowed on purpose, then freed; logs each change of pixel ratio, and that a step is no window resize, no CSS size change and no scroll. Step **4b**.
+  `node scripts/gratitude-check/frame/steps.mjs --url http://localhost:3005/gratitude [--device "iPhone 15"] [--out DIR]`
+- `frame/resizes.mjs` `[dev]` — desktop resizes over many fresh pages: canvas size, longest frame gap, any lost context. Step **4b**.
+  `node scripts/gratitude-check/frame/resizes.mjs --url http://localhost:3006/gratitude [--runs 10]`
 
 ## Parts
 
@@ -87,7 +99,7 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
   `node scripts/gratitude-check/lights/build.mjs DIR/lights-desktop.json`
 - `lights/dots.mjs` + `lights/dots.py` `[file]` — the chorten of light's dots: on the surface, inside, on the axis; density per unit of surface by height; side, slice and top pictures. Step **14a**.
   `node --experimental-strip-types scripts/gratitude-check/lights/dots.mjs DIR/lights-desktop.json && python3 -I scripts/gratitude-check/lights/dots.py DIR/dots-desktop.json`
-- `lights/shoot.mjs` `[dev]` — PNG stills of the lights alone, quality held at 1, with `--dpr` to fake a sharpness level. Steps **4a**, **13**.
+- `lights/shoot.mjs` `[dev]` — PNG stills of the lights alone, quality pinned at 1, with `--dpr` to fake a sharpness level (up to the page's own top, 1.25 on a desktop since step 4b: for 1.5 and 1.75 use a scratch clone with that 1.25 in `core/renderer.ts` set to 1.75). Steps **4a**, **13**.
   `node scripts/gratitude-check/lights/shoot.mjs --url http://localhost:3006/gratitude --dpr 1.25 [--device "iPhone 15"] [--out DIR] close:0.8@as=orb-held raise:0.1@as=orb-rise`
 - `lights/glow.py` `[file]` — on those stills: clipped-white area and glow radii of the orb. Since step 4a, shoot.mjs writes a JSON beside each still (the first light's place on screen, CSS px per world unit, the orb's radius), and glow.py then centres on the first light, counts clipped white within 60 CSS px of it, and gives the radii in world units and as a share of the orb's disc (`clipped_share_of_orb_disc`, `world_glow_halfway`), so a phone compares with a desktop. Steps **4a** (clipped < 5% of the disc, half-bright radius within ±5% across sharpness and phone), **13**.
   `python3 -I scripts/gratitude-check/lights/glow.py DIR/glow.json DIR/orb-held-px125.png DIR/orb-held-phone.png`

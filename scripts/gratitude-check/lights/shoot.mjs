@@ -1,6 +1,8 @@
 // Stills of the lights alone (page text hidden, quality held at 1) for glow.py, with a
 // sharpness lever: window.devicePixelRatio made to read --dpr, so the page's sharpness() returns
-// it (Audit E). Dev server only (drives window.__grFrame).
+// it, up to its own top (Audit E; since step 4b a desktop's top is 1.25: for 1.5 and 1.75, run a
+// scratch clone with the 1.25 in core/renderer.ts set to 1.75). Quality is pinned with ?quality=1.
+// Dev server only (drives window.__grFrame).
 //   node scripts/gratitude-check/lights/shoot.mjs --url http://localhost:3006/gratitude --tag px175 [--dpr 1.25] [--device "iPhone 15"] [--out DIR] \
 //        close:0.8@as=orb-held raise:0.1@as=orb-rise explore:0.5@cam=x,y,z,x,y,z explore:0.5@hash=1039 explore:0.5@search=Wangmo
 // Writes <as or chapter-p>-<tag>.png (PNG, for exact pixel maths), and beside it <...>.json: the
@@ -19,7 +21,9 @@ delete dev.defaultBrowserType;
 const ctx = await browser.newContext(dev);
 if (o.dpr) await ctx.addInitScript((d) => Object.defineProperty(window, "devicePixelRatio", { get: () => d, configurable: true }), Number(o.dpr));
 const page = await ctx.newPage();
-await page.goto(o.url);
+const pinned = new URL(o.url);
+if (!pinned.searchParams.has("quality")) pinned.searchParams.set("quality", "1");
+await page.goto(pinned.href);
 await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 120000 });
 await page.waitForTimeout(5000);
 await page.addStyleTag({ content: "body * { visibility: hidden !important; } canvas { visibility: visible !important; }" });
@@ -36,7 +40,7 @@ for (const spec of shots) {
   }, tag("search"));
   const [ch, p] = where.split(":");
   const y = await page.evaluate(([ch, p]) => { const c = document.querySelector(`[data-ch="${ch}"]`); return c.offsetTop + (c.offsetHeight - innerHeight) * p; }, [ch, Number(p)]);
-  await page.evaluate(([y, n]) => { window.__grSetQuality?.(1); for (let i = 0; i < n; i++) window.__grFrame(y, 1 / 24); }, [y, Number(o.settle ?? 120)]);
+  await page.evaluate(([y, n]) => { window.__grSetQuality?.(1); /* builds before step 4b */ for (let i = 0; i < n; i++) window.__grFrame(y, 1 / 24); }, [y, Number(o.settle ?? 120)]);
   const ratio = await page.evaluate(() => document.querySelector("canvas").width / innerWidth);
   const name = `${tag("as") ?? `${ch}-${p}`}-${o.tag}.png`;
   await page.screenshot({ path: join(out, name) });

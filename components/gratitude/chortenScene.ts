@@ -33,7 +33,7 @@ import { ATTRIBUTION, FEET, groundAt } from "./valley/site";
 import { loadValley, loadModels } from "./core/assets";
 import { createRenderer } from "./core/renderer";
 import { createPost } from "./core/post";
-import { createQuality } from "./core/quality";
+import { ADAPT, createQuality } from "./core/quality";
 import { createResize } from "./core/resize";
 import { createSky } from "./world/sky";
 import { buildTerrain } from "./world/terrain";
@@ -615,7 +615,16 @@ export async function createChortenScene(
   let wide = true;
 
   // QUALITY (core/quality.ts) and the renderer's part of resize() (core/resize.ts).
-  const governor = createQuality(camera, sized);
+  // Drawn coarser while frames run slow, but never under one device pixel to a
+  // CSS pixel, 108bt's own limit on a desktop. `?quality=0.8` pins the share
+  // (1 the full sharpness) and turns the adapting off, for comparing.
+  const pinned = Number(new URLSearchParams(window.location.search).get("quality"));
+  const governor = createQuality({
+    ...ADAPT,
+    min: Math.min(1, Math.max(ADAPT.min, 1 / pr)),
+    fixed: pinned > 0 && pinned <= 1 ? pinned : null,
+  });
+  let drawnAt = performance.now();
   const sizing = createResize({ renderer, composer, sharpness, pr, materials });
 
   // The canvas's size in CSS px, as last set. A window's resize sizes it
@@ -637,6 +646,7 @@ export async function createChortenScene(
     const w = cw;
     const h = ch;
     sizing.size(w, h, governor.quality);
+    if (process.env.NODE_ENV !== "production") (window as unknown as { __grQuality?: number }).__grQuality = governor.quality;
     camera.aspect = w / h;
     camera.fov = camera.aspect < 1 ? 56 : 40;
     wide = w >= 1024 && camera.aspect > 1.2;
@@ -651,7 +661,6 @@ export async function createChortenScene(
     shared.uProj.value = Math.tan((20 * Math.PI) / 180) / Math.tan((camera.fov * Math.PI) / 360);
   }
   resize();
-  if (process.env.NODE_ENV !== "production") (window as unknown as { __grSetQuality?: (q: number) => void }).__grSetQuality = (q) => governor.setQuality(q);
 
   /* Pointer sway, as 108.bt's hero has it: the camera swings up to SWAY
      degrees either way as the pointer crosses the window, left and right
@@ -840,8 +849,9 @@ export async function createChortenScene(
       if (renderer.getContext().isContextLost()) return;
       // (Only frames drawn at the page's own pace, not filmed ones.)
       // (Not while resting: its frames are spaced on purpose.)
-      if (s.dt > 0 && !s.resting) governor.watchFrames();
-      else governor.lastNow = performance.now();
+      const drawn = performance.now();
+      if (s.dt > 0 && !s.resting && governor.sample(drawn - drawnAt, drawn)) sized();
+      drawnAt = drawn;
       // The lights are a pure function of the scroll: the same place on the
       // page always gives the same lights, however it was reached (a jump,
       // a refresh, a hash link). The camera's follow, below, is the one
@@ -1260,7 +1270,10 @@ export async function createChortenScene(
               )) *
             (1 - THREE.MathUtils.smoothstep(gather, 0.05, 0.3)) *
             pull;
-      bokeh.enabled = lens > 0.01 && governor.quality > 0.65;
+      // (By the shot alone, not the quality: switched off at the lowest, the
+      // people behind the one snapped into focus mid-shot. At half size its
+      // cost falls with the canvas's pixels, as everything's does.)
+      bokeh.enabled = lens > 0.01;
       if (bokeh.enabled) {
         const u = bokeh.uniforms as Record<string, THREE.IUniform>;
         u.focus.value = camera.position.distanceTo(firstUp(gather, firstAt));
