@@ -20,7 +20,6 @@ export function createPost({
   renderer,
   scene,
   camera,
-  small,
   getNearOnly,
   hex,
   NIGHT,
@@ -28,16 +27,20 @@ export function createPost({
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  small: boolean;
   getNearOnly: () => { mesh: THREE.Object3D }[];
   hex: (h: number) => THREE.Color;
   NIGHT: number;
 }) {
   // Drawn through the finish: the scene into a half-float target (so the
   // lights can run past white into the bloom), the bloom, then GRADE.
+  // No multisampling, on any device (step 4c; phones never had it): at night
+  // it made no difference that shows, and it cost a desktop 4–6 ms a frame
+  // and the largest share of its GPU memory. The composer clones this target
+  // for its second buffer, so neither multisamples. Noon's white edges do
+  // step without it; step 16 gives that stretch its own edge smoothing.
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
-    samples: small ? 0 : 4,
+    samples: 0,
   });
   const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));

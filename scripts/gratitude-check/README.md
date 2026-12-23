@@ -39,6 +39,13 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
 - `stills/crops.py` `[file]` — detail crops from two folders of desktop stills, side by side at 1:1 (face, cloth, gold, text, lights, trees; or your own boxes), with each crop's fine detail as a share of the first's. Step **4b**.
   `python3 -I scripts/gratitude-check/stills/crops.py A/stills B/stills OUT [--labels "HEAD 1.75,new 1.25"]`
 
+- `stills/sheet.py` `[file]` — the 12 points side by side, top to bottom: A | B | difference ×4, with the count of differing pixels. Steps **3**, **4b**, **4c**.
+  `python3 -I scripts/gratitude-check/stills/sheet.py A/stills B/stills OUT.jpg [--tag iphone-15] [--width 260] [--labels "HEAD,new"]`
+- `stills/zoom.py` `[file]` — edges zoomed with nearest neighbour (default 3×), A | B, one row per box. Step **4c** (night and noon edges without multisampling), **16**.
+  `python3 -I scripts/gratitude-check/stills/zoom.py A_DIR B_DIR OUT.jpg [--k 3] [--labels "HEAD,new"] "noon spire=desktop-many-1.png:400,640,200,130" ...`
+- `stills/strip.py` `[file]` — one crop through a run of stills (`fixed.mjs --points many:0.60,many:0.61,…`): a strip of N frames, A above B, and a clip of every frame, to see whether edges crawl as the camera moves. Step **4c** (the pull-back, many 0.60–0.80), **16**.
+  `python3 -I scripts/gratitude-check/stills/strip.py A_DIR B_DIR OUT_PREFIX x,y,w,h [--from 14 --n 6] [--labels "HEAD,new"]`
+
 ## Frame and size
 
 - `frame/measure.mjs` `[prod]` — average and p95 frame time, JS time, draw calls, triangles, points, pixel ratio at the 12 points; bytes by type and before the first scene frame; first scene frame. Steps **0**, **4b**, **5a**, **6a**, **16**, **20**.

@@ -171,7 +171,6 @@ export async function createChortenScene(
     renderer,
     scene,
     camera,
-    small,
     getNearOnly: () => nearOnly,
     hex,
     NIGHT,

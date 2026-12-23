@@ -31,6 +31,8 @@ At lights 0.5 and explore 0.5 the governor's pixel ratio varies between runs of 
 
 **Since step 4b (16 December 2026):** desktop draws at 1.25 at all 12 points, every run (iPhone 15 still 2), the lens follows the shot alone, so draws, triangles and points are the same run to run (close 0.5: always 133 draws). Desktop average over the 12 points 17.1 ms (HEAD the same day 19.9): 16.7 at eight of them; timeline 0.5 17.6, raise 0.8 17.8–18.1, many 0.5 17.4–17.6, many 1 18.6–18.7. GPU memory after the 12 points: textures 346.7 MB, renderbuffers 235.4 MB.
 
+**Since step 4c (23 December 2026):** the scene target has no multisampling on any device. Desktop 16.67 ms at all 12 points in three of four runs (the fourth: timeline 0.5 at 16.9); HEAD the same day 17.3–17.4 on average, over 16.7 at timeline 0.5, raise 0.8, many 0.5 and many 1. Draws, triangles and points unchanged. GPU memory after the 12 points: textures 346.7 MB, renderbuffers **50.0 MB** (−185 MB). iPhone 15 stills unchanged (it never multisampled). Noon's white edges now step and crawl in the pull-back: step 16's edge pass.
+
 | Download and start | Desktop | iPhone 15 |
 |---|---|---|
 | Total | 16.11 MB | 13.10 MB |
