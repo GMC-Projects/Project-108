@@ -8,10 +8,16 @@
 //         FCP, LCP, CLS, TBT, longest task, INP.
 // vitals: the same on desktop (no throttling) and then the phone run.
 // stalls: fresh load, then the chapters in order at a steady pace; every frame over 50 ms
-//         with its shader compiles and texture uploads.
+//         with its shader compiles and texture uploads, and for each step (chapter at a
+//         quarter) its longest frame and the compiles and uploads while it showed
+//         (`steps`; the first, "load", runs to the first scene frame and 1.5 s past it).
+//         --device "iPhone 15" for a phone (default desktop 1440x900 @2).
+//         --cold 1: every shader compiled cold, as on a visitor's first visit (without it,
+//         a shader compiled in any earlier run costs almost nothing: parts/common.mjs
+//         coldBrowser). Use it for step 5a's stall checks.
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openPage, goTo, wait } from "../parts/common.mjs";
+import { openPage, goTo, wait, coldBrowser } from "../parts/common.mjs";
 import { parseArgs, needUrl, outDir, needMainsPower } from "../lib.mjs";
 
 const { opts: o } = parseArgs();
@@ -30,7 +36,8 @@ const VITALS = () => {
 
 if (mode === "stalls") {
   // Fresh load, then walk the chapters in order at a steady pace; list long frames and their causes.
-  const { browser, page, errors } = await openPage({ url: null, scale: 2, freeze: false });
+  const own = o.cold === "1" ? await coldBrowser() : undefined;
+  const { browser, page, errors } = await openPage({ url: null, scale: 2, device: o.device, freeze: false, browser: own });
   await page.goto(url);
   await page.waitForFunction(() => window.__c && window.__c.frames.some((f) => Object.keys(f.parts).length > 3), null, { timeout: 240000 });
   const t0 = await page.evaluate(() => window.__c.frames.length);
@@ -58,11 +65,31 @@ if (mode === "stalls") {
     }
     const allUps = c.uploads.map((u) => ({ ...u, mb: +(u.bytes / 1048576).toFixed(2) }));
     const firstScene = fr.findIndex((f) => Object.keys(f.parts).length > 3);
-    return { long, uploadsTotal: allUps.length, uploadMsTotal: Math.round(allUps.reduce((a, u) => a + u.ms, 0)), biggestUploads: allUps.sort((a, b) => b.ms - a.ms).slice(0, 15), compilesTotal: c.compiles.length, compileMsTotal: Math.round(c.compiles.reduce((a, x) => a + x.ms, 0)), firstSceneFrameAt: fr[firstScene]?.ts };
+    // Per step: from its mark to the next (the first, "load", from just after the first
+    // scene frame). A frame's work shows as the gap after it (as in long, above).
+    const bounds = [{ at: "load", frame: firstScene + 1 }, ...marks, { at: "end", frame: fr.length - 1 }];
+    const steps = [];
+    for (let k = 0; k < bounds.length - 1; k++) {
+      const a = bounds[k].frame, b = bounds[k + 1].frame;
+      let maxGap = 0, over33 = 0;
+      for (let i = a + 1; i <= b; i++) {
+        const dt = fr[i].ts - fr[i - 1].ts;
+        maxGap = Math.max(maxGap, dt);
+        if (dt > 33.4) over33++;
+      }
+      const comp = c.compiles.slice(fr[a].c0, fr[b].c0);
+      const ups = c.uploads.slice(fr[a].up0, fr[b].up0);
+      steps.push({ at: bounds[k].at, maxGapMs: Math.round(maxGap), framesOver33: over33, links: comp.filter((x) => x.kind === "link").length, linked: comp.filter((x) => x.kind === "link").map((x) => x.part), uploads: ups.length, uploadMB: +(ups.reduce((s, x) => s + x.bytes, 0) / 1048576).toFixed(1) });
+    }
+    // The first scene frame: its time (the gap after it), JS, and the compiles and uploads in it.
+    const f0 = fr[firstScene], f1 = fr[firstScene + 1];
+    const first = f0 && f1 ? { gapMs: Math.round(f1.ts - f0.ts), jsMs: Math.round(f0.js), links: c.compiles.slice(f0.c0, f1.c0).filter((x) => x.kind === "link").length, compiles: f1.c0 - f0.c0, uploads: f1.up0 - f0.up0, uploadMB: +(c.uploads.slice(f0.up0, f1.up0).reduce((s, x) => s + x.bytes, 0) / 1048576).toFixed(1) } : null;
+    return { long, steps, first, uploadsTotal: allUps.length, uploadMsTotal: Math.round(allUps.reduce((a, u) => a + u.ms, 0)), biggestUploads: allUps.sort((a, b) => b.ms - a.ms).slice(0, 15), compilesTotal: c.compiles.length, compileMsTotal: Math.round(c.compiles.reduce((a, x) => a + x.ms, 0)), firstSceneFrameAt: fr[firstScene]?.ts };
   }, [t0, marks]);
-  writeFileSync(join(out, "stalls.json"), JSON.stringify({ url, when: new Date().toISOString(), power, ...r, errors }, null, 1));
-  console.log(JSON.stringify({ long: r.long.length, uploadsTotal: r.uploadsTotal, uploadMsTotal: r.uploadMsTotal, compilesTotal: r.compilesTotal, compileMsTotal: r.compileMsTotal }));
+  writeFileSync(join(out, "stalls.json"), JSON.stringify({ url, when: new Date().toISOString(), power, device: o.device ?? "desktop", cold: o.cold === "1", ...r, errors }, null, 1));
+  console.log(JSON.stringify({ first: r.first, long: r.long.length, uploadsTotal: r.uploadsTotal, uploadMsTotal: r.uploadMsTotal, compilesTotal: r.compilesTotal, compileMsTotal: r.compileMsTotal }));
   for (const l of r.long) console.log(JSON.stringify(l));
+  for (const x of r.steps) console.log(`${x.at.padEnd(14)} longest ${String(x.maxGapMs).padStart(4)} ms  over 33: ${x.framesOver33}  links ${x.links}  uploads ${x.uploads} (${x.uploadMB} MB)`);
   console.log("wrote", join(out, "stalls.json"));
   await browser.close();
 }

@@ -30,11 +30,12 @@
 import * as THREE from "three";
 import { STUPA_ASPECT } from "./valley/chorten-profile";
 import { ATTRIBUTION, FEET, groundAt } from "./valley/site";
-import { loadValley, loadModels } from "./core/assets";
+import { createLoaders, loadValley, loadModels } from "./core/assets";
 import { createRenderer } from "./core/renderer";
 import { createPost } from "./core/post";
 import { ADAPT, createQuality } from "./core/quality";
 import { createResize } from "./core/resize";
+import { createWarm } from "./core/warm";
 import { createSky } from "./world/sky";
 import { buildTerrain } from "./world/terrain";
 import { buildMountains } from "./world/mountains";
@@ -117,6 +118,14 @@ export async function createChortenScene(
   contributorCount: number,
   valleyUrl: string,
 ): Promise<ChortenScene> {
+  // (One Draco and one KTX2 loader for every file: core/assets.ts. Let go when the
+  // page is left, in dispose(), or here if the loading fails.)
+  const loaders = createLoaders(valleyUrl);
+  const freeing = <T,>(p: Promise<T>) =>
+    p.catch((e) => {
+      loaders.dispose();
+      throw e;
+    });
   const {
     gltf,
     figGltf,
@@ -140,10 +149,11 @@ export async function createChortenScene(
     bankTex,
     bankShadeTex,
     plantsBin,
-  } = await loadValley(valleyUrl);
+  } = await freeing(loadValley(valleyUrl, loaders));
 
   const { small, renderer, sharpness, pr } = createRenderer(canvas, NIGHT);
   onCanvas.set(canvas, (onCanvas.get(canvas) ?? 0) + 1);
+  loaders.setRenderer(renderer);
 
   const {
     heroGltf,
@@ -153,7 +163,7 @@ export async function createChortenScene(
     spotGltf,
     plinthGltf,
     grassGltf,
-  } = await loadModels(valleyUrl, renderer, small);
+  } = await freeing(loadModels(valleyUrl, loaders, small));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 4000);
 
@@ -167,7 +177,7 @@ export async function createChortenScene(
   const hex = (h: number) =>
     new THREE.Color().setHex(h, THREE.LinearSRGBColorSpace);
 
-  const { composer, bokeh, bokehHalf, bokehMix, bloom, grade } = createPost({
+  const { composer, bokeh, bokehHalf, bokehMix, bloom, grade, lens } = createPost({
     renderer,
     scene,
     camera,
@@ -407,7 +417,7 @@ export async function createChortenScene(
     materials,
   });
 
-  const { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw } = createShadows({
+  const { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw, ownDraws } = createShadows({
     foot,
     footHalf,
     rows,
@@ -715,7 +725,7 @@ export async function createChortenScene(
     return null;
   };
   const pushHit = new THREE.Vector3();
-  const { stepRipples, stepLeaves, stepPollen } = createPointerFx({
+  const { stepRipples, stepLeaves, stepPollen, ripScene } = createPointerFx({
     shadowMaps,
     renderer,
     ripU,
@@ -834,10 +844,36 @@ export async function createChortenScene(
      are next drawn; what was only ever drawn on the GPU (the chortens' env
      map, the shadows and the ground's pictures) is drawn again here. The
      page stops calling frame() meanwhile (GratitudeStory.tsx). */
-  const onLost = () => release();
+  /* The warm-up (core/warm.ts): every shader the page will draw, and every texture,
+     made ready after the first frame, in idle moments, before any is first needed.
+     Stopped as the context goes, and run again after the first frame once it is back
+     (a lost context takes them all). */
+  const warm = createWarm({
+    renderer,
+    scene,
+    camera,
+    target: () => composer.readBuffer,
+    roots: () => [...ownDraws, ripScene, ...lens.quads],
+    depth: lens.depth,
+    notInDepth: () => nearOnly.map((n) => n.mesh),
+  });
+  let warmed = false;
+  // (Development: all of it at once, for the stills check, whose held clock never
+  // gives the page an idle moment.)
+  if (process.env.NODE_ENV !== "production")
+    (window as unknown as { __grWarm?: () => void }).__grWarm = () => {
+      warmed = true;
+      warm.now();
+    };
+
+  const onLost = () => {
+    warm.stop();
+    release();
+  };
   const onRestored = () => {
     env.remake();
     redraw();
+    warmed = false;
   };
   canvas.addEventListener("webglcontextlost", onLost);
   canvas.addEventListener("webglcontextrestored", onRestored);
@@ -1307,6 +1343,10 @@ export async function createChortenScene(
         renderer.info.reset();
       }
       composer.render(s.dt);
+      if (!warmed) {
+        warmed = true;
+        warm.start();
+      }
       if (measure) {
         const r = renderer.info.render;
         (window as unknown as { __grScene?: object }).__grScene = { scene, camera, THREE, composer, renderer };
@@ -1370,14 +1410,19 @@ export async function createChortenScene(
       document.documentElement.removeEventListener("pointerleave", onPointerOut);
       window.removeEventListener("touchstart", onTouchStart);
       window.removeEventListener("touchmove", onTouchMove);
+      warm.stop();
       release();
+      loaders.dispose();
       renderer.dispose();
       // The context itself, now, not whenever it is collected: a return to
       // the page makes one new context, not one more.
       const left = (onCanvas.get(canvas) ?? 1) - 1;
       onCanvas.set(canvas, left);
       if (left === 0 && !renderer.getContext().isContextLost()) renderer.forceContextLoss();
-      if (process.env.NODE_ENV !== "production") delete (window as unknown as { __grScene?: object }).__grScene;
+      if (process.env.NODE_ENV !== "production") {
+        delete (window as unknown as { __grScene?: object }).__grScene;
+        delete (window as unknown as { __grWarm?: object }).__grWarm;
+      }
     },
   };
 }

@@ -33,6 +33,8 @@ At lights 0.5 and explore 0.5 the governor's pixel ratio varies between runs of 
 
 **Since step 4c (23 December 2026):** the scene target has no multisampling on any device. Desktop 16.67 ms at all 12 points in three of four runs (the fourth: timeline 0.5 at 16.9); HEAD the same day 17.3–17.4 on average, over 16.7 at timeline 0.5, raise 0.8, many 0.5 and many 1. Draws, triangles and points unchanged. GPU memory after the 12 points: textures 346.7 MB, renderbuffers **50.0 MB** (−185 MB). iPhone 15 stills unchanged (it never multisampled). Noon's white edges now step and crawl in the pull-back: step 16's edge pass.
 
+**Since step 5a-1 (23 December 2026):** one Draco and one KTX2 loader for the visit (the Draco decoder fetched once, not once per wave: 75 KB less before the first frame), and every shader and texture warmed after the first frame. Stall run, cold (`load/load.mjs --mode stalls --cold 1`), two runs each: frames over 50 ms after the first, desktop HEAD 7 and 6 → **1 and 1**, iPhone 15 HEAD 5 and 6 → **1 and 2**; programs linked after the first frame on first use 12 → **0** (14 linked and 63/60 textures uploaded by the warm-up during the opening, longest frame there 17 ms). What is left is Chrome's own raster of the page's HTML (desktop many 1, 100 ms; iPhone explore 0.25, 83 ms) and once on the iPhone the lens at close 0 (50 ms). First scene frame cold: desktop 3.07–3.12 s both, iPhone 2.68–2.72 s both (27 links and 57/53 uploads in it, unchanged). Frame times, draws, triangles, points, stills and textures after the 12 points (51) unchanged.
+
 | Download and start | Desktop | iPhone 15 |
 |---|---|---|
 | Total | 16.11 MB | 13.10 MB |

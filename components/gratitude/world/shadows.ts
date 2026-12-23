@@ -61,6 +61,9 @@ export function createShadows({
      the chortens' meshes, sharing its places, drawn when it is shown. */
   const shadowPairs: [THREE.InstancedMesh, THREE.InstancedMesh][] = [];
   const shadowMaps: THREE.WebGLRenderTarget[] = [];
+  // (What these draw outside the scene: the shadows and their blur, for the
+  // warm-up, core/warm.ts.)
+  const ownDraws: THREE.Object3D[] = [];
   let shadeRow: () => void = () => {};
   // (Counts each time the shadows are drawn again: the grass's pictures of
   // the ground are taken again after them.)
@@ -106,6 +109,7 @@ export function createShadows({
       sh.instanceMatrix = src.instanceMatrix;
       sh.frustumCulled = false;
       shadowPairs.push([src, sh]);
+      ownDraws.push(sh);
     }
     // The map: over the row and some way round it, from straight above.
     const xs = feet.map((f) => f.x),
@@ -147,6 +151,7 @@ export function createShadows({
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blurMat);
     quad.frustumCulled = false;
     geometries.push(quad.geometry);
+    ownDraws.push(quad);
     const blurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     chShadowU.uChShadow.value = mapA.texture;
     chShadowU.uChBox.value.set(x0, z0, x1, z1);
@@ -290,5 +295,5 @@ export function createShadows({
   const redraw = () => {
     for (const f of forget) f();
   };
-  return { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw };
+  return { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw, ownDraws };
 }

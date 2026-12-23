@@ -1,15 +1,45 @@
 /* What the scene fetches, and when. Moved verbatim from chortenScene.ts.
    Two waves, as before: loadValley first (the valley, the figures, the mandala, the
    ground's and plants' maps, plants.bin), then, once the renderer exists, loadModels
-   (108.bt's chortens, ranges, the fixtures and grass; KTX2, so they need it). */
+   (108.bt's chortens, ranges, the fixtures and grass; KTX2, so they need it).
+   Both come through one set of decoders (createLoaders), as 108bt-web's loader.js:
+   each wave had its own Draco loader, which started its own workers and compiled
+   the decoder again. */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
+/** The page's one Draco loader and one KTX2 loader, made once a visit and shared by
+    every file. Their workers are let go by dispose(), when the page is left (or the
+    loading fails), not as each wave ends: the later waves (step 5a-2) use them too.
+    The KTX2 loader can read nothing until it knows the GPU (setRenderer). */
+export function createLoaders(valleyUrl: string) {
+  const dir = valleyUrl.replace(/valley\.glb$/, "");
+  const draco = new DRACOLoader().setDecoderPath(`${dir}draco/`);
+  const ktx2 = new KTX2Loader().setTranscoderPath(`${dir}basis/`);
+  return {
+    /** A glTF loader on the shared decoders (the KTX2 one once setRenderer has run). */
+    gltf(withKtx2 = false) {
+      const l = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
+      return withKtx2 ? l.setKTX2Loader(ktx2) : l;
+    },
+    setRenderer(renderer: THREE.WebGLRenderer) {
+      ktx2.detectSupport(renderer);
+    },
+    dispose() {
+      draco.dispose();
+      // (Only once it has started, on its first file: three counts the KTX2 loaders
+      // started, and one let go unstarted would count as one fewer.)
+      if (ktx2.transcoderPending) ktx2.dispose();
+    },
+  };
+}
+export type Loaders = ReturnType<typeof createLoaders>;
+
 /** The first wave: everything the renderer is not needed for. */
-export async function loadValley(valleyUrl: string) {
+export async function loadValley(valleyUrl: string, loaders: Loaders) {
   const dir = valleyUrl.replace(/valley\.glb$/, "textures/");
   const loadImage = (url: string) =>
     new Promise<HTMLImageElement>((resolve, reject) => {
@@ -18,10 +48,7 @@ export async function loadValley(valleyUrl: string) {
       im.onerror = reject;
       im.src = url;
     });
-  const figDraco = new DRACOLoader().setDecoderPath(
-    valleyUrl.replace(/valley\.glb$/, "draco/"),
-  );
-  const figLoader = new GLTFLoader().setDRACOLoader(figDraco);
+  const figLoader = loaders.gltf();
   // Where the trees and bushes grow (scripts/valley/bake_plants.py).
   const plantsBinP = fetch(
     valleyUrl.replace(/valley\.glb$/, "plants.bin"),
@@ -104,8 +131,7 @@ export async function loadValley(valleyUrl: string) {
     new THREE.TextureLoader().loadAsync(
       valleyUrl.replace(/valley\.glb$/, "bank-shade.webp"),
     ),
-    // (Its decoder's workers let go however the loading ends.)
-  ]).finally(() => figDraco.dispose());
+  ]);
   const plantsBin = await plantsBinP;
   return {
     gltf,
@@ -134,19 +160,12 @@ export async function loadValley(valleyUrl: string) {
 }
 
 /** The second wave, after the renderer (the KTX2 loader asks it what it can read). */
-export async function loadModels(valleyUrl: string, renderer: THREE.WebGLRenderer, small: boolean) {
+export async function loadModels(valleyUrl: string, loaders: Loaders, small: boolean) {
   // The chorten, 108.bt's: theirs for the one the lights make, and the same
   // mesh made lighter for the row (scripts/chorten), in its textures. Its
   // textures are KTX2, so these need the renderer.
   const gratitudeDir = valleyUrl.replace(/valley\.glb$/, "");
-  const ktx2 = new KTX2Loader()
-    .setTranscoderPath(`${gratitudeDir}basis/`)
-    .detectSupport(renderer);
-  const draco = new DRACOLoader().setDecoderPath(`${gratitudeDir}draco/`);
-  const models = new GLTFLoader()
-    .setDRACOLoader(draco)
-    .setKTX2Loader(ktx2)
-    .setMeshoptDecoder(MeshoptDecoder);
+  const models = loaders.gltf(true);
   const [
     heroGltf,
     nearGltf,
@@ -174,11 +193,7 @@ export async function loadModels(valleyUrl: string, renderer: THREE.WebGLRendere
     models.loadAsync(
       `${gratitudeDir}${small ? "grass-patches-mobile.glb" : "grass-patches.glb"}`,
     ),
-    // (The decoders' workers let go however the loading ends.)
-  ]).finally(() => {
-    ktx2.dispose();
-    draco.dispose();
-  });
+  ]);
   return {
     heroGltf,
     nearGltf,

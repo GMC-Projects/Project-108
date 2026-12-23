@@ -93,3 +93,5 @@ Chromium's phone emulation has no sliding browser bars (100svh, 100lvh and the w
 | 3 | A real context loss: switch to several heavy apps or tabs and back (iOS drops a background page's GPU memory under pressure), or on Android open `chrome://gpuclean` in another tab, at raise 0.5 and explore 0.5. While it is lost: the maroon ground, never white, and the page still scrolls. When it is back: the same place and chapter, no error text. | | |
 | 3 | The same with Reduced Motion on (iOS: Settings > Accessibility > Motion; Android: Remove animations). | | |
 | 3 | After a context loss, the first frame back re-uploads every texture (about 360 MB on a desktop, less on a phone): note any long freeze on that frame. | | |
+| 5a-1 | The opening stays smooth while the warm-up runs after the first frame: with the inspector's timeline running from load, no frame over 50 ms in the first 5 s. | | |
+| 5a-1 | The first visit to the close shot (close 0): note the lens's first frame (about 50 ms in the headless cold runs, Metal building its draw state; left for 5b's loader). | | |

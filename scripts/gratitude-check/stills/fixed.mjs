@@ -36,6 +36,11 @@
 // --hide lights: the lights too (every Points whose material has uGather: the crowd's lights
 // and their trails), for stills/diff.py --lights, which then tells the pixels the lights
 // touch from the rest (step 4a).
+// --warm 1: after the first frame of the first shot (and of each return visit), the page's
+// whole warm-up at once (window.__grWarm, step 5a-1: every shader compiled and texture
+// uploaded ahead), which the held clock otherwise never gives an idle moment to run; then
+// every shot is drawn warmed, to show warming changes no pixel. A page without the hook
+// (before step 5a-1) is shot as it is, so the same command runs on both.
 import { chromium, devices } from "playwright";
 import { join } from "node:path";
 import { parseArgs, needUrl, outDir, pointList, GPU, slug } from "../lib.mjs";
@@ -80,13 +85,14 @@ await page.goto(url);
 await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
 await page.waitForTimeout(Number(opts.wait ?? 12000));
 
+let warmSaid = false;
 const shoot = async (prefix) => {
 for (const [chapter, p] of points) {
   const y = await page.evaluate(([ch, at]) => {
     const c = document.querySelector(`[data-ch="${ch}"]`);
     return c.offsetTop + (c.offsetHeight - innerHeight) * at;
   }, [chapter, p]);
-  const hid = await page.evaluate(([top, n, lights]) => {
+  const hid = await page.evaluate(([top, n, lights, warm]) => {
     // The leaves: the scene's one instanced ShapeGeometry. __grScene is set by the first
     // frame drawn, so they are hidden after this point's first frame, long before its shot.
     const hide = () => {
@@ -109,10 +115,18 @@ for (const [chapter, p] of points) {
     for (let i = 0; i < n; i++) {
       window.__grFrame(top, 1 / 24);
       hide();
+      if (warm && !window.__grWarmed) {
+        window.__grWarmed = typeof window.__grWarm === "function" ? "run" : "none";
+        window.__grWarm?.();
+      }
     }
     return hide();
-  }, [y, settle, String(opts.hide ?? "").split(",").includes("lights")]);
+  }, [y, settle, String(opts.hide ?? "").split(",").includes("lights"), opts.warm === "1"]);
   if (!hid) throw new Error("window.__grScene not set: is this the dev server?");
+  if (opts.warm === "1" && !warmSaid) {
+    warmSaid = true;
+    console.log(`warm-up (__grWarm): ${await page.evaluate(() => window.__grWarmed)}`);
+  }
   const name = `${prefix}${tag}-${chapter}-${p}.png`;
   await page.screenshot({ path: join(out, name), type: "png" });
   console.log(join(out, name));
@@ -123,7 +137,8 @@ await shoot("");
 const returns = Number(opts.returns ?? 0);
 for (let r = 1; r <= returns; r++) {
   // (The old scene's hooks would otherwise still answer until the new one sets its own.)
-  await page.evaluate(() => { delete window.__grFrame; delete window.__grLeavesHidden; });
+  await page.evaluate(() => { delete window.__grFrame; delete window.__grLeavesHidden; delete window.__grWarmed; });
+  warmSaid = false;
   const link = await page.$("a.home-link, a[href='/']");
   if (!link) throw new Error("no home link");
   await link.click();

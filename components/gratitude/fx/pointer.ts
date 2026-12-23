@@ -582,5 +582,6 @@ export function createPointerFx({
           } else pollenHad = false;
         }
   };
-  return { stepRipples, stepLeaves, stepPollen };
+  // (ripScene, drawn on its own: for the warm-up, core/warm.ts.)
+  return { stepRipples, stepLeaves, stepPollen, ripScene };
 }

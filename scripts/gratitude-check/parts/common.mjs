@@ -2,7 +2,8 @@
 // scroll to a point, sample frames. Production-safe: works at the WebGL level only.
 // Used by parts.mjs, memory/memory.mjs and load/load.mjs.
 import { chromium, devices } from "playwright";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GPU, wait } from "../lib.mjs";
@@ -11,6 +12,19 @@ export { POINTS, wait } from "../lib.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const inject = readFileSync(join(here, "inject.js"), "utf8");
 const rules = readFileSync(join(here, "rules.json"), "utf8");
+
+/** A browser that compiles every shader cold, as on a visitor's first visit (step 5a-1).
+    macOS keeps compiled GPU shaders between runs (the Metal shader cache), so in a later run
+    a shader compiled before costs almost nothing. The headless shell Playwright uses by
+    default writes to the Mac-wide cache, shared with other programs, which this never
+    touches: it runs Playwright's full Chrome for Testing instead (channel "chromium", new
+    headless), whose cache is its own, and empties only that first
+    (com.google.chrome.for.testing{,.helper}/com.apple.metal in the user's cache folder). */
+export async function coldBrowser() {
+  const cache = execFileSync("getconf", ["DARWIN_USER_CACHE_DIR"], { encoding: "utf8" }).trim();
+  for (const app of ["com.google.chrome.for.testing", "com.google.chrome.for.testing.helper"]) rmSync(join(cache, app, "com.apple.metal"), { recursive: true, force: true });
+  return chromium.launch({ channel: "chromium", args: GPU });
+}
 
 // freeze: hold the quality governor at 1 (as Audit C §1). finish: time each pass with
 // gl.finish() (GPU ms per part; frames are then not pipelined, so use frame mode for fps).

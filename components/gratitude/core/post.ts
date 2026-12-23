@@ -194,5 +194,11 @@ void main() {
   grade.uniforms.uGold.value = hex(0xc8a663);
   grade.uniforms.uCream.value = hex(0xf2e9d8);
   composer.addPass(grade);
-  return { composer, bokeh, bokehHalf, bokehMix, bloom, grade };
+  // (The lens's depth material and its blur's two quads, which draw nothing until
+  // the close shot: for the warm-up, core/warm.ts.)
+  const lens = {
+    depth: bp._materialDepth as THREE.Material,
+    quads: [bp._fsQuad, bokehMix].map((q) => (q as unknown as { _mesh: THREE.Mesh })._mesh),
+  };
+  return { composer, bokeh, bokehHalf, bokehMix, bloom, grade, lens };
 }

@@ -13,6 +13,8 @@
 // "rbsLive" only those whose context is not lost (a lost context frees all of its own).
 // --walk 1 visits the 12 points again after each return, so each visit ends as the first did.
 // Heap is measured after the kit's own logs (frames, uploads, compiles) are emptied.
+// "workers": the page's live web workers (the Draco and KTX2 decoders' since step 5a-1, which
+// keeps them for the visit and lets them go on leaving: 0 while away).
 // Pass: after any number of visits, live textures back to the first visit's and 1 live context.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +49,7 @@ const inv = await page.evaluate((FMT) => {
 }, FMT);
 const totals = { textureMB: +inv.tex.reduce((a, t) => a + t.mb, 0).toFixed(1), textures: inv.tex.length, bufferMB: inv.bufMB, buffers: inv.bufCount, renderbufferMB: inv.rbMB };
 const rounds = [];
-const live = () => page.evaluate(() => ({ texLive: window.__c.live(window.__c.tex).length, bufsLive: window.__c.live(window.__c.bufs).length, rbsLive: window.__c.live(window.__c.rbs).length, texMBLive: +(window.__c.live(window.__c.tex).reduce((a, t) => a + window.__c.tex.get(t).bytes, 0) / 1048576).toFixed(1), tex: window.__c.tex.size, bufs: window.__c.bufs.size, texMB: +([...window.__c.tex.values()].reduce((a, t) => a + t.bytes, 0) / 1048576).toFixed(1), bufMB: +([...window.__c.bufs.values()].reduce((a, b) => a + b, 0) / 1048576).toFixed(1), contexts: window.__c.contexts, liveContexts: window.__c.liveContexts(), rbs: window.__c.rbs.size, canvases: document.querySelectorAll("canvas").length }));
+const live = async () => ({ ...(await page.evaluate(() => ({ texLive: window.__c.live(window.__c.tex).length, bufsLive: window.__c.live(window.__c.bufs).length, rbsLive: window.__c.live(window.__c.rbs).length, texMBLive: +(window.__c.live(window.__c.tex).reduce((a, t) => a + window.__c.tex.get(t).bytes, 0) / 1048576).toFixed(1), tex: window.__c.tex.size, bufs: window.__c.bufs.size, texMB: +([...window.__c.tex.values()].reduce((a, t) => a + t.bytes, 0) / 1048576).toFixed(1), bufMB: +([...window.__c.bufs.values()].reduce((a, b) => a + b, 0) / 1048576).toFixed(1), contexts: window.__c.contexts, liveContexts: window.__c.liveContexts(), rbs: window.__c.rbs.size, canvases: document.querySelectorAll("canvas").length }))), workers: page.workers().length });
 rounds.push({ round: 0, heapMB: await heap(), ...(await live()) });
 const home = new URL(url);
 home.pathname = home.pathname.replace(/\/gratitude\/?$/, "/");
