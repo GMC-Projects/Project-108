@@ -12,7 +12,7 @@
 import { chromium, devices } from "playwright";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseArgs, needUrl, outDir, pointList, GPU, slug, needMainsPower } from "../lib.mjs";
+import { parseArgs, needUrl, outDir, pointList, GPU, slug, needMainsPower, arrived, waveMarks } from "../lib.mjs";
 
 const { opts } = parseArgs();
 const url = needUrl(opts);
@@ -95,7 +95,12 @@ const startup = await page.evaluate(() => ({
   dpr: devicePixelRatio, w: innerWidth, h: innerHeight,
 }));
 const bytesAtFirstFrame = bytes.total;
+await arrived(page); // (step 5a-2: the 12 points are measured once every wave is in)
 await page.waitForTimeout(4000);
+const waves = await waveMarks(page);
+// (Bytes per wave, by the files each names; the rest came before the first frame, but for
+// what the page itself fetches later.)
+const waveBytes = Object.fromEntries(Object.entries(waves).filter(([, w]) => w?.list).map(([id, w]) => [id, bytes.files.filter((f) => new Set(w.list).size && w.list.some((n) => f.url.split("?")[0].endsWith(`/${n.replace("../assets/", "")}`))).reduce((a, f) => a + f.bytes, 0)]));
 
 const stats = (arr) => {
   if (!arr.length) return { avg: null, p95: null };
@@ -144,11 +149,12 @@ for (const [ch, at] of POINTS) {
 
 const summary = {
   tag, url, when: new Date().toISOString(), power, device: opts.device ?? "desktop 1440x900 @2",
-  startup: { ...startup, bytesAtFirstFrame },
+  startup: { ...startup, bytesAtFirstFrame }, waves, waveBytes,
   bytes: { total: bytes.total, byType: bytes.byType, files: bytes.files.sort((a, b) => b.bytes - a.bytes) },
   results, console: consoleMsgs, wallSeconds: Math.round((Date.now() - tStart) / 1000),
 };
 writeFileSync(join(out, `${tag}.json`), JSON.stringify(summary, null, 2));
+console.log(`first scene frame after ${(bytesAtFirstFrame / 1e6).toFixed(2)} of ${(bytes.total / 1e6).toFixed(2)} MB (${((100 * bytesAtFirstFrame) / bytes.total).toFixed(2)}%); waves ${JSON.stringify(waveBytes)}`);
 console.log("startup", JSON.stringify(startup), "bytes", bytes.total, JSON.stringify(bytes.byType));
 console.log("console", consoleMsgs.length, "wrote", join(out, `${tag}.json`));
 await browser.close();

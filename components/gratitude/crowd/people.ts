@@ -3,6 +3,8 @@
    terrain's uCrowd). Moved verbatim from chortenScene.ts. Robes and grey hair by their
    own dice (rrnd, prnd). */
 import * as THREE from "three";
+import { type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { SEATED_VERT, SEATED_FRAG, FIG_VERT, FIG_FRAG } from "../shaders/crowd";
 import type { CrowdMap, Hex, Night, Seat, Shared } from "../world/types";
 
@@ -18,9 +20,6 @@ export function buildPeople({
   PERSON,
   seats,
   hero,
-  figGeo,
-  figGeoFar,
-  figGeoDistant,
   up,
   m4,
   tmpV,
@@ -28,6 +27,7 @@ export function buildPeople({
   nightLight,
   crowdMap,
   scene,
+  geometries,
   materials,
 }: {
   shared: Shared;
@@ -41,9 +41,7 @@ export function buildPeople({
   PERSON: number;
   seats: Seat[];
   hero: number;
-  figGeo: THREE.BufferGeometry;
-  figGeoFar: THREE.BufferGeometry;
-  figGeoDistant: THREE.BufferGeometry;
+  geometries: THREE.BufferGeometry[];
   up: THREE.Vector3;
   m4: THREE.Matrix4;
   tmpV: THREE.Vector3;
@@ -91,6 +89,7 @@ export function buildPeople({
       uOrbOn: { value: 1 },
       uGather: { value: 0 },
       uFirstOff: { value: new THREE.Vector3() },
+      uIn: { value: 1 },
     },
   });
   materials.push(figMat);
@@ -130,47 +129,12 @@ export function buildPeople({
   const greyOf = new Map(
     peopleSeats.map((st) => [st, st !== one && prnd() < 0.22 ? 1 : 0]),
   );
-  const groupsOf: [THREE.BufferGeometry, Seat[]][] = [
-    [figGeo, peopleSeats.filter(isNear)],
-    [figGeoFar, peopleSeats.filter((st) => !isNear(st) && figDist(st) < MID_FIG)],
-    [figGeoDistant, peopleSeats.filter((st) => figDist(st) >= MID_FIG)],
-  ];
   // (From far off, as from the valley's opening, the people are only a few
   // pixels: there their robes dull this gathering among the others, which
   // show only their lights, so they are drawn only from near enough to read
   // as people: PEOPLE_FROM.)
   const peopleMeshes: THREE.InstancedMesh[] = [];
   const PEOPLE_FROM = 60;
-  for (const [geo, list] of groupsOf) {
-    const people = new THREE.InstancedMesh(geo, figMat, list.length);
-    peopleMeshes.push(people);
-    const tint = new Float32Array(list.length * 3);
-    list.forEach((st, i) => {
-      turnQ.setFromAxisAngle(up, st.yaw);
-      people.setMatrixAt(
-        i,
-        m4.compose(tmpV.set(st.x, st.y, st.z), turnQ, personScale),
-      );
-      robeOf.get(st)!.toArray(tint, i * 3);
-    });
-    geo.setAttribute("aTint", new THREE.InstancedBufferAttribute(tint, 3));
-    geo.setAttribute(
-      "aLeave",
-      new THREE.InstancedBufferAttribute(
-        Float32Array.from(list, (st) => ord[seatOf.get(st)!]),
-        1,
-      ),
-    );
-    geo.setAttribute(
-      "aGrey",
-      new THREE.InstancedBufferAttribute(
-        Float32Array.from(list, (st) => greyOf.get(st)!),
-        1,
-      ),
-    );
-    people.frustumCulled = false;
-    scene.add(people);
-  }
   /* The gathering's marks on the ground, painted once into a texture the
      terrain reads: under each person a soft shadow where they rest on it,
      and before them their orb's light (blue: when it leaves). Only for the
@@ -269,5 +233,102 @@ export function buildPeople({
     crowdMap.uCrowdBox.value.set(x0, z0, SIZE / px, SIZE / px);
     crowdMap.uCrowdOn.value = 1;
   }
-  return { seatedMat, figMat, peopleMeshes, PEOPLE_FROM };
+  /* The figures themselves, once they have come (core/waves.ts), laid in `into`: till then
+     the gathering is its lights, and its marks on the ground. In steps, for the idle
+     moments they are built in. */
+  function* figures([figGltf, figFarGltf, figDistantGltf]: GLTF[], into: THREE.Object3D): Generator<void, void> {
+    // The figure: its parts merged into one geometry, each marked by part.
+    const PART: Record<string, number> = {
+      robe: 0,
+      skin: 1,
+      cuff: 2,
+      hair: 3,
+      grey: 4,
+      sock: 5,
+      kera: 6,
+      orb: 7,
+      fold: 8,
+    };
+    const figureGeo = (src: GLTF) => {
+      const figParts: THREE.BufferGeometry[] = [];
+      src.scene.updateMatrixWorld(true);
+      src.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
+        const n = g.getAttribute("position").count;
+        // How much of the skin is hair (painted on the scalp, in the red of the
+        // second colour set: Blender's exporter writes a blank one first).
+        const colour = g.getAttribute("color_1") ?? g.getAttribute("color");
+        const hair = new Float32Array(n);
+        // ...and in its green, the cloth's own shade: the crease under the
+        // pouch, the line along the front's overlap.
+        const fold = new Float32Array(n);
+        if (colour)
+          for (let i = 0; i < n; i++) {
+            hair[i] = colour.getX(i);
+            fold[i] = colour.getY(i);
+          }
+        for (const k of Object.keys(g.attributes))
+          if (k !== "position" && k !== "normal") g.deleteAttribute(k);
+        g.setAttribute("aHair", new THREE.BufferAttribute(hair, 1));
+        g.setAttribute("aFold", new THREE.BufferAttribute(fold, 1));
+        const part = PART[(m.material as THREE.Material).name] ?? 0;
+        g.setAttribute(
+          "aPart",
+          new THREE.BufferAttribute(new Float32Array(n).fill(part), 1),
+        );
+        figParts.push(g.index ? g.toNonIndexed() : g);
+      });
+      const merged = mergeGeometries(figParts)!;
+      for (const g of figParts) g.dispose();
+      geometries.push(merged);
+      return merged;
+    };
+    // One person, in full and simplified; each seat their own colours and
+    // turn, and some grey-haired.
+    const figGeo = figureGeo(figGltf);
+    yield;
+    const figGeoFar = figureGeo(figFarGltf);
+    yield;
+    const figGeoDistant = figureGeo(figDistantGltf);
+    yield;
+    const groupsOf: [THREE.BufferGeometry, Seat[]][] = [
+      [figGeo, peopleSeats.filter(isNear)],
+      [figGeoFar, peopleSeats.filter((st) => !isNear(st) && figDist(st) < MID_FIG)],
+      [figGeoDistant, peopleSeats.filter((st) => figDist(st) >= MID_FIG)],
+    ];
+    for (const [geo, list] of groupsOf) {
+      const people = new THREE.InstancedMesh(geo, figMat, list.length);
+      peopleMeshes.push(people);
+      const tint = new Float32Array(list.length * 3);
+      list.forEach((st, i) => {
+        turnQ.setFromAxisAngle(up, st.yaw);
+        people.setMatrixAt(
+          i,
+          m4.compose(tmpV.set(st.x, st.y, st.z), turnQ, personScale),
+        );
+        robeOf.get(st)!.toArray(tint, i * 3);
+      });
+      geo.setAttribute("aTint", new THREE.InstancedBufferAttribute(tint, 3));
+      geo.setAttribute(
+        "aLeave",
+        new THREE.InstancedBufferAttribute(
+          Float32Array.from(list, (st) => ord[seatOf.get(st)!]),
+          1,
+        ),
+      );
+      geo.setAttribute(
+        "aGrey",
+        new THREE.InstancedBufferAttribute(
+          Float32Array.from(list, (st) => greyOf.get(st)!),
+          1,
+        ),
+      );
+      people.frustumCulled = false;
+      into.add(people);
+      yield;
+    }
+  }
+  return { seatedMat, figMat, peopleMeshes, PEOPLE_FROM, figures };
 }

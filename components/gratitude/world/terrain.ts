@@ -6,18 +6,26 @@ import { TERRAIN_VERT, TERRAIN_FRAG } from "../shaders/terrain";
 import { refineBanks } from "./river";
 import type { ChShadow, CrowdMap, Night, RipU, Shared, U } from "./types";
 
+/* Four of the ground's maps come after the opening (core/waves.ts), and change nothing that
+   shows in it: till each is in, one pixel of its own mean (sRGB as stored, 0..255:
+   scripts/gratitude-check/load/critical.mjs prints them), which is what it is seen as from
+   far off. If one never comes, the ground is only plainer close by. */
+const FLAT = {
+  uNor0: [132, 132, 127, 124],
+  uNor1: [121, 122, 129, 127],
+  uBankGrain: [125, 125, 124, 63],
+  uDetail: [127, 127, 127, 255],
+} as const;
+export type FineMap = keyof typeof FLAT;
+
 export function buildTerrain({
   gltf,
   renderer,
   small,
-  detailTex,
   grain0,
   grain1,
-  nor0,
-  nor1,
   nor2,
   gravelCol,
-  bankGrain,
   waterNor,
   groundShade,
   plantCover,
@@ -39,14 +47,10 @@ export function buildTerrain({
   gltf: GLTF;
   renderer: THREE.WebGLRenderer;
   small: boolean;
-  detailTex: THREE.Texture;
   grain0: THREE.Texture;
   grain1: THREE.Texture;
-  nor0: THREE.Texture;
-  nor1: THREE.Texture;
   nor2: THREE.Texture;
   gravelCol: THREE.Texture;
-  bankGrain: THREE.Texture;
   waterNor: THREE.Texture;
   groundShade: THREE.Texture;
   plantCover: THREE.Texture;
@@ -66,22 +70,61 @@ export function buildTerrain({
   materials: THREE.Material[];
 }) {
   /* ── The valley model: the terrain, painted in the shader ── */
-  const textures = [
-    detailTex,
+  const textures: THREE.Texture[] = [
     grain0,
     grain1,
-    nor0,
-    nor1,
     nor2,
     gravelCol,
-    bankGrain,
     waterNor,
   ];
-  for (const t of textures) {
+  const tiling = (t: THREE.Texture) => {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = THREE.NoColorSpace; // written straight out, as their own sRGB
     t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  }
+  };
+  textures.forEach(tiling);
+  const fineMaps = Object.fromEntries(
+    Object.entries(FLAT).map(([k, mean]) => {
+      const t = new THREE.DataTexture(new Uint8Array(mean), 1, 1, THREE.RGBAFormat);
+      t.colorSpace = THREE.NoColorSpace;
+      t.needsUpdate = true;
+      return [k, { value: t as THREE.Texture }];
+    }),
+  ) as { [k in FineMap]: U<THREE.Texture> };
+  for (const k in fineMaps) textures.push(fineMaps[k as FineMap].value);
+  /* The real maps, once in: from their smallest mipmap, the same one pixel, to the whole of
+     them (the GPU's own least level of detail, TEXTURE_MIN_LOD), so the grain comes up out
+     of the flat with no step. */
+  const refine = (maps: [FineMap, THREE.Texture][], redraw: () => void) => {
+    for (const [, t] of maps) {
+      tiling(t);
+      textures.push(t);
+    }
+    const least = (t: THREE.Texture, level: number) => {
+      const gl = renderer.getContext();
+      const id = (renderer.properties.get(t) as { __webglTexture?: WebGLTexture }).__webglTexture;
+      if (!id) return; // (not on the GPU, a context having gone: it goes up again whole)
+      renderer.state.bindTexture(gl.TEXTURE_2D, id);
+      gl.texParameterf(gl.TEXTURE_2D, (gl as WebGL2RenderingContext).TEXTURE_MIN_LOD, level);
+      renderer.state.unbindTexture();
+    };
+    return {
+      textures: maps.map(([, t]) => t),
+      add() {
+        for (const [k, t] of maps) {
+          const flat = fineMaps[k].value;
+          fineMaps[k].value = t;
+          textures.splice(textures.indexOf(flat), 1);
+          flat.dispose();
+        }
+      },
+      fade(k: number) {
+        for (const [, t] of maps) least(t, k < 1 ? 10 * (1 - k) : -1000);
+        // (The grass's pictures of the ground, taken again with it whole.)
+        if (k === 1) redraw();
+      },
+    };
+  };
   /* The plants' cover packed into the land's shade map's blue (it uses only
      red and green; both lie over the same box), freeing one of the land
      shader's sixteen textures for the pointer's ripples: past sixteen, one
@@ -161,14 +204,11 @@ export function buildTerrain({
         ...night,
         uGrain0: { value: grain0 },
         uGrain1: { value: grain1 },
-        uNor0: { value: nor0 },
-        uNor1: { value: nor1 },
+        ...fineMaps,
         uNor2: { value: nor2 },
         uGravelCol: { value: gravelCol },
-        uBankGrain: { value: bankGrain },
         uWaterNor: { value: waterNor },
         ...ripU,
-        uDetail: { value: detailTex },
         uGroundShade: { value: shadeCover },
         uRiver: { value: riverTex },
         uBank: { value: bankTex },
@@ -189,5 +229,5 @@ export function buildTerrain({
     materials.push(mesh.material as THREE.Material);
   });
   scene.add(gltf.scene);
-  return { textures, bankPx, bankSink };
+  return { textures, bankPx, bankSink, refine };
 }

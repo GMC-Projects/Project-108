@@ -18,7 +18,7 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPage, goTo, wait, coldBrowser } from "../parts/common.mjs";
-import { parseArgs, needUrl, outDir, needMainsPower } from "../lib.mjs";
+import { parseArgs, needUrl, outDir, needMainsPower, waveMarks } from "../lib.mjs";
 
 const { opts: o } = parseArgs();
 const url = needUrl(o);
@@ -86,7 +86,9 @@ if (mode === "stalls") {
     const first = f0 && f1 ? { gapMs: Math.round(f1.ts - f0.ts), jsMs: Math.round(f0.js), links: c.compiles.slice(f0.c0, f1.c0).filter((x) => x.kind === "link").length, compiles: f1.c0 - f0.c0, uploads: f1.up0 - f0.up0, uploadMB: +(c.uploads.slice(f0.up0, f1.up0).reduce((s, x) => s + x.bytes, 0) / 1048576).toFixed(1) } : null;
     return { long, steps, first, uploadsTotal: allUps.length, uploadMsTotal: Math.round(allUps.reduce((a, u) => a + u.ms, 0)), biggestUploads: allUps.sort((a, b) => b.ms - a.ms).slice(0, 15), compilesTotal: c.compiles.length, compileMsTotal: Math.round(c.compiles.reduce((a, x) => a + x.ms, 0)), firstSceneFrameAt: fr[firstScene]?.ts };
   }, [t0, marks]);
-  writeFileSync(join(out, "stalls.json"), JSON.stringify({ url, when: new Date().toISOString(), power, device: o.device ?? "desktop", cold: o.cold === "1", ...r, errors }, null, 1));
+  const waves = await waveMarks(page);
+  console.log("waves (ms):", JSON.stringify(Object.fromEntries(Object.entries(waves).map(([k, w]) => [k, w.list ? [w.start, w.files, w.in] : w]))));
+  writeFileSync(join(out, "stalls.json"), JSON.stringify({ url, when: new Date().toISOString(), power, device: o.device ?? "desktop", cold: o.cold === "1", ...r, waves, errors }, null, 1));
   console.log(JSON.stringify({ first: r.first, long: r.long.length, uploadsTotal: r.uploadsTotal, uploadMsTotal: r.uploadMsTotal, compilesTotal: r.compilesTotal, compileMsTotal: r.compileMsTotal }));
   for (const l of r.long) console.log(JSON.stringify(l));
   for (const x of r.steps) console.log(`${x.at.padEnd(14)} longest ${String(x.maxGapMs).padStart(4)} ms  over 33: ${x.framesOver33}  links ${x.links}  uploads ${x.uploads} (${x.uploadMB} MB)`);

@@ -49,6 +49,7 @@ await page.clock.pauseAt(new Date("2026-11-01T03:00:01Z"));
 await page.goto(url);
 await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
 await page.waitForTimeout(12000);
+await page.evaluate(() => window.__grAll?.()); // (every streamed part in, step 5a-2)
 const frames = (y, n, dt) => page.evaluate(([y, n, dt]) => {
   const hide = () => {
     if (window.__grLeavesHidden) return;

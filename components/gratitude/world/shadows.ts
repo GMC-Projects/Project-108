@@ -11,17 +11,12 @@ import type { buildChortens } from "./chortens";
 import type { buildLamps } from "./sites";
 import type { ChShadow, CrowdMap, Night, U } from "./types";
 
-type Chortens = ReturnType<typeof buildChortens>;
+type Chortens = Awaited<ReturnType<ReturnType<typeof buildChortens>["stones"]> extends Generator<void, infer R> ? R : never>;
 
 export function createShadows({
   foot,
   footHalf,
-  rows,
-  hero1,
-  heroMat,
   night,
-  BASE_M,
-  TALL_M,
   feet,
   small,
   chShadowU,
@@ -36,12 +31,7 @@ export function createShadows({
 }: {
   foot: THREE.Vector3;
   footHalf: number;
-  rows: Chortens["rows"];
-  hero1: Chortens["hero1"];
-  heroMat: Chortens["heroMat"];
   night: Night;
-  BASE_M: number;
-  TALL_M: number;
   feet: THREE.Vector3[];
   small: boolean;
   chShadowU: ChShadow;
@@ -71,19 +61,21 @@ export function createShadows({
   // (Each pass's "drawn as" key, cleared to draw it again: after the GPU
   // context is lost and restored, every texture here comes back empty.)
   const forget: (() => void)[] = [];
+  /** The chortens cast theirs from when they come (core/waves.ts); what draws them. */
+  let castBy: (ch: Chortens) => THREE.Object3D[] = () => [];
   {
     const drop = Math.max(
       0,
       foot.y - groundAt(foot.x + footHalf + 0.4, foot.z),
     );
-    for (const [src, build] of [
+    castBy = ({ rows, hero1, heroMat, BASE_M, TALL_M }) => [
       ...rows.map(
         (r) => [r.mesh, r.mesh.material as THREE.MeshStandardMaterial] as const,
       ),
       [hero1, heroMat] as const,
     ].map(
       ([m, mat]) => [m, mat.userData.build as { value: number }] as const,
-    )) {
+    ).map(([src, build]) => {
       const mat = new THREE.ShaderMaterial({
         vertexShader: CSHADOW_VERT,
         fragmentShader: CSHADOW_FRAG,
@@ -110,7 +102,8 @@ export function createShadows({
       sh.frustumCulled = false;
       shadowPairs.push([src, sh]);
       ownDraws.push(sh);
-    }
+      return sh;
+    });
     // The map: over the row and some way round it, from straight above.
     const xs = feet.map((f) => f.x),
       zs = feet.map((f) => f.z);
@@ -213,6 +206,7 @@ export function createShadows({
      Taken before a frame is drawn whenever the light on it has changed,
      while the camera is within `near` of it. */
   const snaps: (() => void)[] = [];
+  const stale: (() => void)[] = [];
   const groundTargets: THREE.WebGLRenderTarget[] = [];
   const groundSnap = (
     x0: number,
@@ -251,7 +245,9 @@ export function createShadows({
     cam.lookAt(cx, top - 10, cz);
     cam.updateMatrixWorld();
     let key = "";
-    forget.push(() => (key = ""));
+    const again = () => (key = "");
+    forget.push(again);
+    stale.push(again);
     snaps.push(() => {
       const p = camera.position;
       if (
@@ -295,5 +291,9 @@ export function createShadows({
   const redraw = () => {
     for (const f of forget) f();
   };
-  return { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw, ownDraws };
+  /** ...or only the ground's pictures (the ground itself having changed). */
+  const resnap = () => {
+    for (const f of stale) f();
+  };
+  return { shadowMaps, shadeRow, castBy, snaps, groundTargets, groundSnap, redraw, resnap, ownDraws };
 }

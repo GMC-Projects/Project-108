@@ -9,6 +9,8 @@ pnpm dev -p 3006                                        # dev, for stills, scrol
 BASE_PATH= pnpm build && BASE_PATH= pnpm start -p 3005  # production, for frame, parts, memory, load, interface
 ```
 
+**Since step 5a-2 the scene streams in after its first frame.** `stills/fixed`, `memory/loss` and `load/critical` bring every part in at once first (`window.__grAll`, dev only; `stills/fixed --all 0` leaves them out). `frame/measure`, `memory/memory` and `load/rewarm` wait for the page's own mark that all is in (`gr:in`; `arrived()` in `lib.mjs`). A new script that needs the whole scene should do one or the other. `load/load` does not wait: its walk is meant to meet the waves.
+
 **Timings need mains power.** The timing checks (`frame/measure`, `parts/parts`, `load/load`, `load/strip`) refuse to run when the Mac is on battery or in Low Power Mode (read from `pmset -g batt` and `pmset -g`, where the setting is `lowpowermode` or `powermode`), because a throttled Mac gives numbers that compare with nothing. `--allow-battery` runs anyway, prints a warning and records it in the output JSON (`power`). Also let background work settle first: after plugging in, macOS's Photos analysis (`mediaanalysisd`) can load the machine for several minutes.
 
 Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) need `node --experimental-strip-types` on Node 22. Python scripts need numpy and Pillow; run them with `python3 -I`.
@@ -67,7 +69,7 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
 ## Memory
 
 - `memory/memory.mjs` `[prod]` — every live texture, buffer and renderbuffer after visiting all 12 points; then trips to Home and back (`--visits`, default 3), with heap, textures, buffers and WebGL contexts each time (the leak). `--walk 1` visits the 12 points again after each return, so every visit ends where the first did. Steps **3**, **6a**.
-  `workers`: the page's live web workers, each visit (since step 5a-1 the shared Draco and KTX2 decoders live for the visit, up to 8, and 0 while away).
+  `workers`: the page's live web workers, each visit (since step 5a-1 the shared Draco and KTX2 decoders live for the visit, up to 8, since 5a-2 up to 4, and 0 while away).
   Two counts of each since step 3: `tex`, `bufs`, `rbs` are every object not deleted (as Audit C), and `texLive`, `bufsLive`, `rbsLive` only those whose context is not lost, since a lost context frees all of its own (three.js never deletes the four 1×1 placeholder textures it makes per context; they go with the context). `contexts` counts every context that drew; `liveContexts` those not lost. Heap is taken after the kit empties its own frame and upload logs, which otherwise grow about 2 MB a visit. The kit holds a reference to every GL object it counts, so a context that is let go without `forceContextLoss` stays live here, as it may in a browser until it is collected.
   `node scripts/gratitude-check/memory/memory.mjs --url http://localhost:3005/gratitude [--visits 10] [--walk 1] [--out DIR]`
 - `memory/heap.mjs` `[prod]` — the JS heap over visits, with nothing of the kit's in the page: after each return and garbage collection, heap used and how many canvases, WebGL2 contexts and three.js renderers are still alive. Use this, not memory.mjs, for the heap: memory.mjs holds every GL object it counts. `--snapshot 1` saves a heap snapshot at the end. Steps **3** (flat; 1 context back, 0 away), **6a**.
@@ -89,6 +91,10 @@ Scripts that import the page's own `.ts` (scroll, lights/paths, lights/dots) nee
   `node scripts/gratitude-check/load/trace.mjs --url http://localhost:3005/gratitude --at many:1 --out DIR/desktop [--device "iPhone 15"]`
 - `load/rewarm.mjs` `[prod]` — a lost context and its return: programs linked in the first frame back, by the warm-up after it, and on first use while walking on to the late shots (0 when the warm-up ran again). Step **5a-1**.
   `node scripts/gratitude-check/load/rewarm.mjs --url http://localhost:3005/gratitude [--out DIR]`
+- `load/waves.mjs` `[prod]` — the parts that stream in after the opening (step **5a-2**; which file is in which wave: `components/gratitude/core/waves.ts`). `--mode walk --pace 0.6|3|jump`: iPhone 15, Fast 4G, 4× CPU, when each wave was asked for, had its files and was in, against when the scroll reached its chapter. `fade --at many:0.7 --hold chorten-`: a part kept back until the page stands there, then let go, as a strip. `fail --hold chorten-`: those files fail; what was left out, any words about it, stills at the 12 points. `loss`: the context lost while the waves are coming; is every part in after, and was anything fetched twice? `workers`: the decoders' WebAssembly memory.
+  `node scripts/gratitude-check/load/waves.mjs --url http://localhost:3005/gratitude --mode walk --pace 0.6 [--out DIR]`
+- `load/critical.mjs` `[dev]` — which of the ground's and plants' maps change a picture: each swapped for one pixel of its mean, at places on the page; prints those means (`FLAT` in `world/terrain.ts`). Step **5a-2**; run again if a map is remade (6a) or the opening's camera moves.
+  `node scripts/gratitude-check/load/critical.mjs --url http://localhost:3006/gratitude [--device "iPhone 15"] [--points open:0,timeline:0.5] [--out DIR]`
 - `load/strip.mjs` `[prod]` — what the visitor sees while loading: a still every 0.5 s, LCP element, frame gaps after the first frame. Step **5b** (the loader's pass test, side by side with today's strip).
   `node scripts/gratitude-check/load/strip.mjs --url http://localhost:3005/gratitude --device phone-portrait --net fast4g --cpu 4 [--consent 1] [--out DIR]`
 

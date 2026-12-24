@@ -19,7 +19,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPage, goTo, wait, POINTS } from "../parts/common.mjs";
-import { parseArgs, needUrl, outDir } from "../lib.mjs";
+import { parseArgs, needUrl, outDir, arrived } from "../lib.mjs";
 
 const { opts: o } = parseArgs();
 const url = needUrl(o);
@@ -38,6 +38,7 @@ const heap = async () => {
   const u = await cdp.send("Runtime.getHeapUsage");
   return +(u.usedSize / 1048576).toFixed(1);
 };
+await arrived(page);
 for (const [c, p] of POINTS) { await goTo(page, c, p); await wait(2500); }
 const FMT = { 0x8058: "RGBA8", 0x8C43: "SRGB8_A8", 0x881A: "RGBA16F", 0x8814: "RGBA32F", 0x1908: "RGBA", 0x1907: "RGB", 0x822F: "RG16F", 0x8D62: "RGB565", 0x81A6: "DEPTH24", 0x88F0: "DEPTH24_S8", 0x8CAC: "DEPTH32F", 0x1902: "DEPTH", 0x84F9: "DEPTH_STENCIL" };
 const inv = await page.evaluate((FMT) => {

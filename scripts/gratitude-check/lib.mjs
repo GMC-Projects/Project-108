@@ -85,3 +85,31 @@ export const pointList = (s) => (s ? s.split(",").map((x) => { const [c, p] = x.
 
 /** A file-name-safe version of a device name ("iPhone 15" -> "iphone-15"). */
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** The waves' own marks (components/gratitude/core/stream.ts, step 5a-2), in ms:
+    { ground: { start, files, in, list }, …, all, without: [] }. Empty before 5a-2. */
+export const waveMarks = (page) =>
+  page.evaluate(() => {
+    const r = {};
+    for (const m of performance.getEntriesByType("mark")) {
+      const [gr, id, what] = m.name.split(":");
+      if (gr !== "gr") continue;
+      if (id === "in") r.all = Math.round(m.startTime);
+      else if (what === "without") (r.without ??= []).push(id);
+      else {
+        (r[id] ??= {})[what] = Math.round(m.startTime);
+        if (m.detail) r[id].list = m.detail;
+      }
+    }
+    return r;
+  });
+
+/** Waits till everything streamed has arrived and faded in (a page from before 5a-2 has it
+    all from its first frame, and marks nothing: then it returns at once). */
+export async function arrived(page, timeout = 120000) {
+  await page.waitForTimeout(500);
+  if (!Object.keys(await waveMarks(page)).length) return false;
+  await page.waitForFunction(() => performance.getEntriesByName("gr:in").length > 0, null, { timeout, polling: 250 });
+  await page.waitForTimeout(900);
+  return true;
+}

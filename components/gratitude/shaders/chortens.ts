@@ -1,6 +1,8 @@
 /* The chortens and their shadows.
    Moved verbatim from chortenScene.ts; joined there into the scene's materials. */
 
+import { ARRIVE } from "./shared";
+
 /* The chortens are 108.bt's own (public/gratitude/chorten-hero.glb, their
    chorten.glb, used with their permission), drawn with its own physically
    based materials, and lit by the scene's lights (see "The chortens" below).
@@ -64,6 +66,7 @@ void main() {
 }`;
 
 export const CHORTEN_FRAG_HEAD = /* glsl */ `
+${ARRIVE}
 uniform vec3 uEdge, uHaze, uNight;
 uniform float uFogNear, uFogFar, uShow, uDay;
 varying float vHb;

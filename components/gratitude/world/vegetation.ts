@@ -123,7 +123,21 @@ export function buildPlants({
   return { plantAt, plantSize, plantKind };
 }
 
-export function buildMeadow({
+/** The meadow's materials, and its specks, made with the scene and filled in when it is built.
+    three draws in the order they were made, and where two things meet at one depth the later
+    wins: made late, blades would cut the ground, and each other, a pixel differently. */
+export const meadowDraws = () => ({
+  blade: new THREE.ShaderMaterial(),
+  flowers: [new THREE.ShaderMaterial(), new THREE.ShaderMaterial()],
+  tussock: new THREE.ShaderMaterial(),
+  speck: new THREE.ShaderMaterial(),
+  specks: new THREE.Points(),
+});
+
+/* (In steps, for the idle moments it is built in, core/stream.ts: laying tens of thousands
+   of blades is seconds of a phone's time. Laid in `scene`, the part's own group.) */
+export function* buildMeadow({
+  draws,
   grassGltf,
   renderer,
   small,
@@ -155,6 +169,7 @@ export function buildMeadow({
   geometries,
   materials,
 }: {
+  draws: ReturnType<typeof meadowDraws>;
   grassGltf: GLTF;
   renderer: THREE.WebGLRenderer;
   small: boolean;
@@ -182,10 +197,10 @@ export function buildMeadow({
   solo: Solo;
   SITES: [number, number, number][];
   CHORTEN_SITE: number;
-  scene: THREE.Scene;
+  scene: THREE.Object3D;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
-}) {
+}): Generator<void, (k: number) => void> {
   /* ── The meadow close by: blades, and 108.bt's dandelions ── (BLADE_*, FLOWER_*) */
   {
     // (Their own dice, so laying them moves nothing else.)
@@ -262,7 +277,7 @@ export function buildMeadow({
     // (grass-patches.glb), without the grass. The clump's picture is read
     // back (it comes compressed), and only the triangles drawing yellow are
     // kept: the heads, stood where they stood in the clump, its root at y 0.
-    const dandelions = (name: string, height: number) => {
+    const dandelions = function* (name: string, height: number) {
       let src: THREE.Mesh | null = null;
       grassGltf.scene.getObjectByName(name)?.traverse((o) => {
         if ((o as THREE.Mesh).isMesh && !src) src = o as THREE.Mesh;
@@ -285,10 +300,17 @@ export function buildMeadow({
         }),
       );
       const px = new Uint8Array(N * N * 4);
-      renderer.setRenderTarget(rt);
-      renderer.render(card, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-      renderer.readRenderTargetPixels(rt, 0, 0, N, N, px);
-      renderer.setRenderTarget(null);
+      // (Again, if the GPU was taken away as it was read.)
+      for (;;) {
+        const was = renderer.getRenderTarget();
+        renderer.setRenderTarget(rt);
+        renderer.render(card, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
+        renderer.readRenderTargetPixels(rt, 0, 0, N, N, px);
+        renderer.setRenderTarget(was);
+        if (!renderer.getContext().isContextLost()) break;
+        yield;
+      }
+      yield;
       rt.dispose();
       card.geometry.dispose();
       (card.material as THREE.Material).dispose();
@@ -313,6 +335,7 @@ export function buildMeadow({
       const ix = from.index;
       const tris = (ix ? ix.count : P.count) / 3;
       for (let t = 0; t < tris; t++) {
+        if (t % 500 === 499) yield;
         const v = [0, 1, 2].map((c) => (ix ? ix.getX(t * 3 + c) : t * 3 + c));
         const cu = v.reduce((a, i) => a + U.getX(i), 0) / 3,
           cv = v.reduce((a, i) => a + U.getY(i), 0) / 3;
@@ -398,9 +421,10 @@ export function buildMeadow({
       sitting.every(
         (st) => Math.abs(st.x - x) > clear || Math.abs(st.z - z) > clear,
       );
-    const place = (n: number, clear: number, rnd = brnd) => {
+    const place = function* (n: number, clear: number, rnd = brnd) {
       const out: [number, number][] = [];
       for (let tries = 0; out.length < n && tries < n * 4; tries++) {
+        if (tries % 200 === 199) yield;
         const r = R * Math.pow(rnd(), 0.75);
         const a = rnd() * Math.PI * 2;
         const x = one.x + Math.cos(a) * r,
@@ -425,13 +449,13 @@ export function buildMeadow({
     // (Shared corners: drawn from a list of separate triangles, every corner
     // was worked out once for each triangle it belongs to.)
     const indexed = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
-    const stand = (
+    const stand = function* (
       geo: THREE.BufferGeometry,
       mat: THREE.Material,
       spots: [number, number][],
       size: (x: number, z: number) => number,
       rnd = brnd,
-    ) => {
+    ) {
       if (!indexed.has(geo)) {
         const g = geo.index ? geo : mergeVertices(geo);
         if (g !== geo) geometries.push(g);
@@ -439,13 +463,16 @@ export function buildMeadow({
       }
       const shape = indexed.get(geo)!;
       // (Every spot placed first, in order, so the dice fall as they did.)
-      const placed = spots.map(([x, z]) => {
+      const placed: THREE.Matrix4[] = [];
+      for (const [x, z] of spots) {
+        if (placed.length % 200 === 199) yield;
         const s = size(x, z);
         at.set(x, groundAt(x, z) - bankSink(x, z) - 0.002, z);
         q.setFromAxisAngle(yAxis, rnd() * Math.PI * 2);
         sc.set(s, s * (0.8 + 0.4 * rnd()), s);
-        return m4.compose(at, q, sc).clone();
-      });
+        placed.push(m4.compose(at, q, sc).clone());
+      }
+      yield;
       const patches = new Map<string, number[]>();
       let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
       for (const [x, z] of spots) {
@@ -463,6 +490,7 @@ export function buildMeadow({
       });
       const fadeAt = (mat as THREE.ShaderMaterial).uniforms?.uFade?.value as THREE.Vector2 | undefined;
       for (const list of patches.values()) {
+        yield;
         const mesh = new THREE.InstancedMesh(shape, mat, list.length);
         list.forEach((k, n) => mesh.setMatrixAt(n, placed[k]));
         mesh.computeBoundingSphere();
@@ -496,7 +524,8 @@ export function buildMeadow({
     );
     // The close grass: blades made here (BLADE_*), thick with fine blades,
     // so it reads as turf.
-    const bladeMat = new THREE.ShaderMaterial({
+    const bladeMat = draws.blade;
+    bladeMat.setValues({
       vertexShader: BLADE_VERT,
       fragmentShader: BLADE_FRAG,
       side: THREE.DoubleSide,
@@ -529,23 +558,22 @@ export function buildMeadow({
         0.25,
         0.8,
       );
-    const spots = place(small ? 14000 : 42000, 0.07).filter(
+    const spots = (yield* place(small ? 14000 : 42000, 0.07)).filter(
       ([x, z]) => brnd() < 0.3 + 0.7 * lush(x, z),
     );
-    tufts.forEach((g, t) =>
-      stand(
+    for (const [t, g] of tufts.entries())
+      yield* stand(
         g,
         bladeMat,
         spots.filter((_, k) => k % TUFTS === t),
         (x, z) => (0.024 + brnd() * 0.014) * (0.7 + 0.6 * lush(x, z)),
-      ),
-    );
+      );
     // (The flowers' dice as they were before the turf grew thick and in
     // patches, so they stand where they stood: as many throws as the even
     // lawn took, nine to each of its tufts' blades and three to each spot.)
     bseed = before;
     for (let k = TUFTS * (small ? 7 : 10) * 9; k > 0; k--) brnd();
-    for (let k = place(small ? 10000 : 30000, 0.07).length * 3; k > 0; k--)
+    for (let k = (yield* place(small ? 10000 : 30000, 0.07)).length * 3; k > 0; k--)
       brnd();
     // The dandelions, in drifts, as 108.bt's: thickest before the camera,
     // which comes to rest just in front of the one it comes to, looking past
@@ -573,6 +601,7 @@ export function buildMeadow({
     };
     // (Fewer on a phone: each is some 580 triangles.)
     for (let n = small ? 12000 : 60000; n > 0; n--) {
+      if (n % 200 === 0) yield;
       const d = 7.5 * Math.sqrt(rrnd());
       const a = rrnd() * Math.PI * 2;
       const x = eye.x + Math.cos(a) * d,
@@ -585,17 +614,18 @@ export function buildMeadow({
     }
     // (At the heights the clumps stood at on 108.bt's meadow.)
     const KINDS = [
-      dandelions("grass_near", 0.022),
-      dandelions("grass2_near", 0.032),
+      yield* dandelions("grass_near", 0.022),
+      yield* dandelions("grass2_near", 0.032),
     ];
     // (Sinking into the grass from ten units off, past the carpet's edge.)
     const sets: [[number, number][], THREE.Vector2, () => number][] = [
       [blooms, new THREE.Vector2(10, 14), rrnd],
     ];
-    sets.forEach(([spots, fadeAt, dice]) =>
-      KINDS.forEach((f, i) => {
-        if (!f) return;
-        const mat = new THREE.ShaderMaterial({
+    for (const [spots, fadeAt, dice] of sets)
+      for (const [i, f] of KINDS.entries()) {
+        if (!f) continue;
+        const mat = draws.flowers[i];
+        mat.setValues({
           vertexShader: FLOWER_VERT,
           fragmentShader: FLOWER_FRAG,
           side: THREE.DoubleSide,
@@ -616,15 +646,14 @@ export function buildMeadow({
           },
         });
         materials.push(mat);
-        stand(
+        yield* stand(
           f.geo,
           mat,
           spots.filter((_, j) => j % KINDS.length === i),
           () => f.scale * (0.7 + 0.6 * dice()),
           dice,
         );
-      }),
-    );
+      }
 
     /* Round CHORTEN's site, where the lights come down and the 108 stand at
        dawn. The camera is higher there, ten metres and more, so the grass
@@ -634,12 +663,14 @@ export function buildMeadow({
     // uRiverBox): rows from z -180 at the top, half a unit to a pixel.)
     const RW = 2020,
       RH = 510;
+    yield;
     const rcv = document.createElement("canvas");
     rcv.width = RW;
     rcv.height = RH;
     const rcx = rcv.getContext("2d", { willReadFrequently: true })!;
     rcx.drawImage(riverTex.image as CanvasImageSource, 0, 0, RW, RH);
     const rpx = rcx.getImageData(0, 0, RW, RH).data;
+    yield;
     const onStone = (x: number, z: number) => {
       const i = Math.floor(((x + 130) / 1010) * RW),
         j = Math.floor(((z + 180) / 255) * RH);
@@ -697,15 +728,16 @@ export function buildMeadow({
       }
       return true;
     };
-    const sitePlace = (
+    const sitePlace = function* (
       n: number,
       reach: number,
       wide: number,
       rnd = brnd,
       free = siteFree,
-    ) => {
+    ) {
       const out: [number, number][] = [];
       for (let tries = 0; out.length < n && tries < n * 3; tries++) {
+        if (tries % 200 === 199) yield;
         const s = -BACK + (reach + BACK) * rnd(),
           t = -wide * 1.8 + wide * 5 * rnd();
         const x = foot.x + along.x * s + across.x * t,
@@ -748,7 +780,8 @@ export function buildMeadow({
         tseed = (tseed * 16807) % 2147483647;
         return (tseed - 1) / 2147483646;
       };
-      const tussockMat = new THREE.ShaderMaterial({
+      const tussockMat = draws.tussock;
+      tussockMat.setValues({
         vertexShader: BLADE_VERT,
         fragmentShader: BLADE_FRAG,
         side: THREE.DoubleSide,
@@ -771,16 +804,15 @@ export function buildMeadow({
         tuft(small ? 8 : 12, 2.2),
       );
       bseed = keep;
-      const tSpots = sitePlace(small ? 10000 : 30000, 34, 12, trnd, grassFree);
-      tussocks.forEach((g, t) =>
-        stand(
+      const tSpots = yield* sitePlace(small ? 10000 : 30000, 34, 12, trnd, grassFree);
+      for (const [t, g] of tussocks.entries())
+        yield* stand(
           g,
           tussockMat,
           tSpots.filter((_, k) => k % TUFTS === t),
           () => 0.08 + trnd() * 0.06,
           trnd,
-        ),
-      );
+        );
       // Thick where the camera looks down on them: round the site, where the
       // lights come down, and before the end's eye down the row (endX, endZ),
       // thinning with distance from them; an unmown meadow, taller.
@@ -790,6 +822,7 @@ export function buildMeadow({
         lush.length < (small ? 12000 : 40000) && tries < 400000;
         tries++
       ) {
+        if (tries % 200 === 199) yield;
         const [cx, cz] =
           trnd() < 0.5
             ? [foot.x, foot.z]
@@ -803,27 +836,26 @@ export function buildMeadow({
       bseed = 9931;
       const tall = Array.from({ length: TUFTS }, () => tuft(8, 2.2));
       bseed = keep;
-      tall.forEach((g, t) =>
-        stand(
+      for (const [t, g] of tall.entries())
+        yield* stand(
           g,
           tussockMat,
           lush.filter((_, k) => k % TUFTS === t),
           () => 0.11 + trnd() * 0.08,
           trnd,
-        ),
-      );
+        );
     }
     // (The dandelions' dice as they were when the site's tussocks drew on
     // them: their spots first, then nine to each of their tufts' blades and
     // three to each spot.)
-    const was = sitePlace(small ? 6000 : 16000, 34, 12).length;
+    const was = (yield* sitePlace(small ? 6000 : 16000, 34, 12)).length;
     for (let k = TUFTS * (small ? 8 : 12) * 9 + was * 3; k > 0; k--) brnd();
     // The dandelions there: from that far a head is a pixel or two, so
     // each is drawn as a dot of its yellow (SPECK_*), in clusters, gathered
     // in broad drifts with bare meadow between, as they grow.
     const specks: number[] = [];
     const shade: number[] = [];
-    sitePlace(small ? 4500 : 12000, 130, 14)
+    const drifts = (yield* sitePlace(small ? 4500 : 12000, 130, 14))
       // (Fewer far off down the row from where the camera stands at the end,
       // endEye: 7.5 back along the row from CHORTEN, 3.6 out toward the water.)
       .filter(([x, z]) => {
@@ -846,17 +878,18 @@ export function buildMeadow({
             (1 - 0.7 * far) *
             (1 - 0.65 * THREE.MathUtils.smoothstep(out, 12, 35))
         );
-      })
-      .forEach(([cx, cz]) => {
-        for (let i = 2 + Math.floor(brnd() * 5); i > 0; i--) {
-          const x = cx + (brnd() - 0.5) * 0.6,
-            z = cz + (brnd() - 0.5) * 0.6;
-          if (!siteFree(x, z)) continue;
-          // (Held up on their stalks over the tussocks, as dandelions are.)
-          specks.push(x, groundAt(x, z) + 0.12 + brnd() * 0.05, z);
-          shade.push(brnd());
-        }
       });
+    for (const [n, [cx, cz]] of drifts.entries()) {
+      if (n % 100 === 99) yield;
+      for (let i = 2 + Math.floor(brnd() * 5); i > 0; i--) {
+        const x = cx + (brnd() - 0.5) * 0.6,
+          z = cz + (brnd() - 0.5) * 0.6;
+        if (!siteFree(x, z)) continue;
+        // (Held up on their stalks over the tussocks, as dandelions are.)
+        specks.push(x, groundAt(x, z) + 0.12 + brnd() * 0.05, z);
+        shade.push(brnd());
+      }
+    }
     const speckGeo = new THREE.BufferGeometry();
     speckGeo.setAttribute(
       "position",
@@ -864,7 +897,8 @@ export function buildMeadow({
     );
     speckGeo.setAttribute("aSeed", new THREE.Float32BufferAttribute(shade, 1));
     geometries.push(speckGeo);
-    const speckMat = new THREE.ShaderMaterial({
+    const speckMat = draws.speck;
+    speckMat.setValues({
       vertexShader: SPECK_VERT,
       fragmentShader: SPECK_FRAG,
       transparent: true,
@@ -877,10 +911,24 @@ export function buildMeadow({
       },
     });
     materials.push(speckMat);
-    const speckPts = new THREE.Points(speckGeo, speckMat);
+    const speckPts = draws.specks;
+    speckPts.geometry.dispose();
+    speckPts.geometry = speckGeo;
+    speckPts.material = speckMat;
     speckPts.frustumCulled = false;
     scene.add(speckPts);
   }
+  /* Coming in (core/stream.ts), k 0..1: the distance each kind sinks into the ground by
+     (uFade) drawn out from the eye to its own, so it grows up from the reader's feet
+     outward. (By uFade, as a word more in the shaders made the GPU round a blade's height
+     another way, and where two blades meet the other one showed.) */
+  const sinks = [draws.blade, ...draws.flowers, draws.tussock, draws.speck].flatMap((m) => {
+    const at = m.uniforms.uFade?.value as THREE.Vector2 | undefined;
+    return at ? [[at, at.clone()] as const] : [];
+  });
+  return (k) => {
+    for (const [at, full] of new Map(sinks)) at.copy(full).multiplyScalar(Math.max(k, 1e-3));
+  };
 }
 
 export function buildTreeShade({

@@ -9,7 +9,6 @@ import { groundAt } from "../valley/site";
 import { PROFILE } from "../valley/chorten-profile";
 import { CROWD_VERT, CROWD_FRAG } from "../shaders/crowd";
 import type { seatCrowd } from "../crowd/seats";
-import type { loadValley } from "../core/assets";
 import type { Hex, Layer, Seat } from "../world/types";
 
 export function lightBuffers({
@@ -45,7 +44,6 @@ export function buildLights({
   g0,
   one,
   up,
-  mandalaImg,
   N,
   rnd,
   TOTAL,
@@ -68,7 +66,6 @@ export function buildLights({
   g0: ReturnType<typeof seatCrowd>["g0"];
   one: Seat;
   up: THREE.Vector3;
-  mandalaImg: Awaited<ReturnType<typeof loadValley>>["mandalaImg"];
   N: number;
   rnd: () => number;
   TOTAL: number;
@@ -99,8 +96,25 @@ export function buildLights({
   const mandU = new THREE.Vector3().crossVectors(up, mandN).normalize();
   const mandV = new THREE.Vector3().crossVectors(mandN, mandU);
   const MAND_R = 9;
-  // Its places: points along the image's gold lines, as many as there are lights.
-  const mandPts = (() => {
+  // Its places: points along the image's gold lines, as many as there are lights. (The
+  // dice for them thrown here, three to a light, before the picture has come, so all after
+  // fall as they do.)
+  const thrown = Float64Array.from({ length: N * 3 }, () => rnd());
+  // Filled from the centre out, the first light at its very middle.
+  const fromCentre = (out: [number, number][]) => {
+    out.sort((a2, b2) => Math.hypot(...a2) - Math.hypot(...b2));
+    out[0] = [0, 0];
+    return out;
+  };
+  // (Till the picture is in, or if it never comes: an even disc of lights, its size.)
+  const discPts = fromCentre(
+    Array.from({ length: N }, (_, j): [number, number] => {
+      const r = 0.92 * Math.sqrt(thrown[j * 3 + 1]);
+      const a = thrown[j * 3 + 2] * Math.PI * 2;
+      return [r * Math.cos(a), r * Math.sin(a)];
+    }),
+  );
+  const pointsOn = (mandalaImg: CanvasImageSource) => {
     const S = 300;
     const cv = document.createElement("canvas");
     cv.width = cv.height = S;
@@ -119,7 +133,7 @@ export function buildLights({
     }
     const out: [number, number][] = [];
     for (let j = 0; j < N; j++) {
-      const r = rnd() * total;
+      const r = thrown[j * 3] * total;
       let lo = 0;
       let hi = wt.length - 1;
       while (lo < hi) {
@@ -129,15 +143,12 @@ export function buildLights({
       }
       const i = ink[lo];
       out.push([
-        (((i % S) + rnd()) / S) * 2 - 1,
-        1 - ((Math.floor(i / S) + rnd()) / S) * 2,
+        (((i % S) + thrown[j * 3 + 1]) / S) * 2 - 1,
+        1 - ((Math.floor(i / S) + thrown[j * 3 + 2]) / S) * 2,
       ]);
     }
-    // Filled from the centre out, the first light at its very middle.
-    out.sort((a2, b2) => Math.hypot(...a2) - Math.hypot(...b2));
-    out[0] = [0, 0];
-    return out;
-  })();
+    return fromCentre(out);
+  };
 
   for (let j = 0; j < N; j++) {
     // Contributors only on the helix and shell, where they read as points of light.
@@ -208,22 +219,21 @@ export function buildLights({
       .addScaledVector(toSite, -1.25)
       .add(new THREE.Vector3(0, 0.3, 0)),
   ];
-  const mand = new Float32Array(N * 2);
-  let firstJ = 0;
-  [...all]
-    .sort((a2, b2) => far[a2] - far[b2])
-    .forEach((j, r) => {
-      ord[j] = r / (N - 1);
-      mand.set(mandPts[r], j * 2);
-      if (r === 0) firstJ = j;
-    });
+  const byFar = [...all].sort((a2, b2) => far[a2] - far[b2]);
+  byFar.forEach((j, r) => (ord[j] = r / (N - 1)));
+  const firstJ = byFar[0];
+  const placesFrom = (pts: [number, number][]) => {
+    const mand = new Float32Array(N * 2);
+    byFar.forEach((j, r) => mand.set(pts[r], j * 2));
+    return mand;
+  };
   const crowd = layer(
     {
       position: [tgt, 3],
       aScatter: [sct, 3],
       aRand: [rand, 1],
       aOrder: [ord, 1],
-      aMand: [mand, 2],
+      aMand: [placesFrom(discPts), 2],
       aId: [ids, 1],
       aHit: [new Float32Array(N), 1],
     },
@@ -260,7 +270,20 @@ export function buildLights({
     },
   );
   const crowdMat = crowd.m;
-  return { lookUp, mandC, ribbon, firstJ, crowd, crowdMat };
+  /** The mandala's own places, from its picture once it is in: k 0..1, each light from its
+      place in the disc to its place on the lines. */
+  const mandala = (img: CanvasImageSource) => {
+    const attr = crowd.g.getAttribute("aMand") as THREE.BufferAttribute;
+    const now = attr.array as Float32Array;
+    const from = now.slice();
+    const to = placesFrom(pointsOn(img));
+    return (k: number) => {
+      if (k === 1) now.set(to);
+      else for (let i = 0; i < now.length; i++) now[i] = from[i] + (to[i] - from[i]) * k;
+      attr.needsUpdate = true;
+    };
+  };
+  return { lookUp, mandC, ribbon, firstJ, crowd, crowdMat, mandala };
 }
 
 export function buildTrails({

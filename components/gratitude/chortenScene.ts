@@ -30,18 +30,20 @@
 import * as THREE from "three";
 import { STUPA_ASPECT } from "./valley/chorten-profile";
 import { ATTRIBUTION, FEET, groundAt } from "./valley/site";
-import { createLoaders, loadValley, loadModels } from "./core/assets";
+import { type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { createLoaders, loadFiles, loadOpeningModels, loadValley } from "./core/assets";
 import { createRenderer } from "./core/renderer";
 import { createPost } from "./core/post";
 import { ADAPT, createQuality } from "./core/quality";
 import { createResize } from "./core/resize";
+import { createStream, type Ahead, type Built } from "./core/stream";
 import { createWarm } from "./core/warm";
 import { createSky } from "./world/sky";
 import { buildTerrain } from "./world/terrain";
 import { buildMountains } from "./world/mountains";
 import { buildChortens } from "./world/chortens";
 import { buildFoundations, buildLamps } from "./world/sites";
-import { buildPlants, buildMeadow, buildTreeShade } from "./world/vegetation";
+import { buildPlants, buildMeadow, buildTreeShade, meadowDraws } from "./world/vegetation";
 import { buildMist } from "./world/mist";
 import { createShadows } from "./world/shadows";
 import { lightBuffers, buildLights, buildTrails } from "./lights/lights";
@@ -73,6 +75,7 @@ export type SceneState = {
   time: number; // seconds, frozen under reduced motion
   dt: number;
   hold: boolean; // stop turning, e.g. while a chosen light faces the reader
+  ahead: Ahead; // screens from here to a chapter: what is wanted next (core/stream.ts)
   resting?: boolean; // drawn at a slower rate, nothing having been touched for a while
 };
 
@@ -128,19 +131,11 @@ export async function createChortenScene(
     });
   const {
     gltf,
-    figGltf,
-    figFarGltf,
-    figDistantGltf,
-    mandalaImg,
-    detailTex,
     groundShade,
     grain0,
     grain1,
-    nor0,
-    nor1,
     nor2,
     gravelCol,
-    bankGrain,
     waterNor,
     plantGrain,
     plantNormal,
@@ -155,15 +150,7 @@ export async function createChortenScene(
   onCanvas.set(canvas, (onCanvas.get(canvas) ?? 0) + 1);
   loaders.setRenderer(renderer);
 
-  const {
-    heroGltf,
-    nearGltf,
-    rowGltf,
-    peaksGltf,
-    spotGltf,
-    plinthGltf,
-    grassGltf,
-  } = await freeing(loadModels(valleyUrl, loaders, small));
+  const { peaksGltf, spotGltf, plinthGltf } = await freeing(loadOpeningModels(valleyUrl, loaders, small));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 4000);
 
@@ -266,18 +253,14 @@ export async function createChortenScene(
     materials,
   });
 
-  const { textures, bankPx, bankSink } = buildTerrain({
+  const { textures, bankPx, bankSink, refine } = buildTerrain({
     gltf,
     renderer,
     small,
-    detailTex,
     grain0,
     grain1,
-    nor0,
-    nor1,
     nor2,
     gravelCol,
-    bankGrain,
     waterNor,
     groundShade,
     plantCover,
@@ -344,10 +327,7 @@ export async function createChortenScene(
   const foot = feet[CHORTEN];
   solo.uSoloAt.value.copy(foot);
 
-  const { m4, rows, hero1, heroMat, BASE_M, TALL_M, nearMat, stupaMat, placeRow, keyLight, fillLight, chortenAt, env } = buildChortens({
-    heroGltf,
-    nearGltf,
-    rowGltf,
+  const { m4, keyLight, fillLight, env, stones } = buildChortens({
     renderer,
     small,
     textures,
@@ -417,15 +397,10 @@ export async function createChortenScene(
     materials,
   });
 
-  const { shadowMaps, shadeRow, snaps, groundTargets, groundSnap, redraw, ownDraws } = createShadows({
+  const { shadowMaps, shadeRow, castBy, snaps, groundTargets, groundSnap, redraw, resnap, ownDraws } = createShadows({
     foot,
     footHalf,
-    rows,
-    hero1,
-    heroMat,
     night,
-    BASE_M,
-    TALL_M,
     feet,
     small,
     chShadowU,
@@ -444,13 +419,9 @@ export async function createChortenScene(
     contributorCount,
     R0,
   });
-  const { PERSON, figGeo, figGeoFar, figGeoDistant, orbLocal, seats, tmpV, handAt, hero, g0, one, oneOrb } = seatCrowd({
+  const { PERSON, orbLocal, seats, tmpV, handAt, hero, g0, one, oneOrb } = seatCrowd({
     rnd,
     foot,
-    geometries,
-    figGltf,
-    figFarGltf,
-    figDistantGltf,
     N,
     crowdMap,
     plantAt,
@@ -475,38 +446,7 @@ export async function createChortenScene(
      story, the opening's far above them too. */
   const nearOnly: { mesh: THREE.Object3D; c: THREE.Vector3; reach: number }[] = [];
 
-  buildMeadow({
-    grassGltf,
-    renderer,
-    small,
-    riverTex,
-    seats,
-    hero,
-    one,
-    bankSink,
-    bankPx,
-    m4,
-    nearOnly,
-    groundSnap,
-    allFeet,
-    foot,
-    feet,
-    yaw,
-    footHalf,
-    fixtures,
-    night,
-    shared,
-    windU,
-    pushU,
-    crowdMap,
-    dayU,
-    solo,
-    SITES,
-    CHORTEN_SITE,
-    scene,
-    geometries,
-    materials,
-  });
+  const draws = meadowDraws();
 
   buildMist({
     night,
@@ -518,11 +458,10 @@ export async function createChortenScene(
     materials,
   });
 
-  const { lookUp, mandC, ribbon, firstJ, crowd, crowdMat } = buildLights({
+  const { lookUp, mandC, ribbon, firstJ, crowd, crowdMat, mandala } = buildLights({
     g0,
     one,
     up,
-    mandalaImg,
     N,
     rnd,
     TOTAL,
@@ -553,7 +492,7 @@ export async function createChortenScene(
     const most = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array)[1];
     crowdMat.uniforms.uMaxPx.value = Math.min(420, most / Math.max(1.75, pr)) * pr;
   }
-  const { seatedMat, figMat, peopleMeshes, PEOPLE_FROM } = buildPeople({
+  const { seatedMat, figMat, peopleMeshes, PEOPLE_FROM, figures } = buildPeople({
     shared,
     night,
     pr,
@@ -565,9 +504,6 @@ export async function createChortenScene(
     PERSON,
     seats,
     hero,
-    figGeo,
-    figGeoFar,
-    figGeoDistant,
     up,
     m4,
     tmpV,
@@ -575,6 +511,7 @@ export async function createChortenScene(
     nightLight,
     crowdMap,
     scene,
+    geometries,
     materials,
   });
   const { trails } = buildTrails({
@@ -808,8 +745,7 @@ export async function createChortenScene(
         for (const mm of ([] as THREE.Material[]).concat(m.material ?? [])) mats.add(mm);
       });
     gather(scene);
-    for (const g of [gltf, figGltf, figFarGltf, figDistantGltf, heroGltf, nearGltf, rowGltf, peaksGltf, spotGltf, plinthGltf, grassGltf])
-      gather(g.scene);
+    for (const g of [gltf, peaksGltf, spotGltf, plinthGltf, ...streamed]) gather(g.scene);
     const isTex = (v: unknown): v is THREE.Texture => !!(v as THREE.Texture | null)?.isTexture;
     for (const m of mats) {
       for (const v of Object.values(m)) if (isTex(v)) texs.add(v);
@@ -857,14 +793,115 @@ export async function createChortenScene(
     depth: lens.depth,
     notInDepth: () => nearOnly.map((n) => n.mesh),
   });
+  /* What comes after the opening (core/waves.ts says what and when, core/stream.ts brings
+     it in): how each part is built from its files. Each is laid in a group of its own,
+     put in the scene once it is warmed, and faded in; at the fade's end each is exactly
+     what it would be had it been there from the start. */
+  const streamed: GLTF[] = [];
+  type Stones = ReturnType<typeof stones> extends Generator<void, infer R> ? R : never;
+  let stoneUp: Stones | null = null; // the chortens, once in the scene
+  const inGroup = (group: THREE.Object3D, fade: (k: number) => void): Built => ({
+    roots: [group],
+    add: () => scene.add(group),
+    fade,
+  });
+  const stream = createStream({
+    renderer,
+    small,
+    async load(files) {
+      const got = await loadFiles(valleyUrl, loaders, files);
+      for (const g of got) if ("scene" in g) streamed.push(g);
+      return got;
+    },
+    warm,
+    parts: {
+      *fineGround(files) {
+        const [a, b, c] = files as THREE.Texture[];
+        return refine([["uNor0", a], ["uNor1", b], ["uBankGrain", c]], resnap);
+      },
+      *closeGround(files) {
+        return refine([["uDetail", files[0] as THREE.Texture]], resnap);
+      },
+      *figures(files) {
+        const group = new THREE.Group();
+        yield* figures(files as GLTF[], group);
+        return inGroup(group, (k) => (figMat.uniforms.uIn.value = k));
+      },
+      *meadow([grassGltf]) {
+        const group = new THREE.Group();
+        const grow = yield* buildMeadow({
+          draws,
+          grassGltf: grassGltf as GLTF,
+          renderer,
+          small,
+          riverTex,
+          seats,
+          hero,
+          one,
+          bankSink,
+          bankPx,
+          m4,
+          nearOnly,
+          groundSnap,
+          allFeet,
+          foot,
+          feet,
+          yaw,
+          footHalf,
+          fixtures,
+          night,
+          shared,
+          windU,
+          pushU,
+          crowdMap,
+          dayU,
+          solo,
+          SITES,
+          CHORTEN_SITE,
+          scene: group,
+          geometries,
+          materials,
+        });
+        return inGroup(group, grow);
+      },
+      // (Its lights go from an even disc to the picture's lines: lights/lights.ts.)
+      *mandala([t]) {
+        return { add() {}, fade: mandala((t as THREE.Texture).image as HTMLImageElement) };
+      },
+      *chortens(files) {
+        const group = new THREE.Group();
+        const made = yield* stones(files as GLTF[], group);
+        const own = castBy(made);
+        return {
+          ...inGroup(group, (k) => {
+            made.uIn.value = k;
+            resnap();
+          }),
+          own,
+          add() {
+            stoneUp = made;
+            scene.add(group);
+          },
+        };
+      },
+    },
+  });
+
   let warmed = false;
-  // (Development: all of it at once, for the stills check, whose held clock never
-  // gives the page an idle moment.)
-  if (process.env.NODE_ENV !== "production")
-    (window as unknown as { __grWarm?: () => void }).__grWarm = () => {
+  // (Development, for the stills check, whose held clock never gives the page an idle
+  // moment: the warm-up, and every wave in, each at once; the second resolves when all are.)
+  const hooks = {
+    __grWarm() {
       warmed = true;
       warm.now();
-    };
+    },
+    __grAll: () => stream.all(),
+  };
+  // (React mounts the page twice there: the scene dropped at once may come second, and
+  // gives the other's back as it goes.)
+  const { __grWarm, __grAll } = window as unknown as Partial<typeof hooks>;
+  const hooksBefore = { __grWarm, __grAll };
+  if (process.env.NODE_ENV !== "production") Object.assign(window, hooks);
 
   const onLost = () => {
     warm.stop();
@@ -874,6 +911,7 @@ export async function createChortenScene(
     env.remake();
     redraw();
     warmed = false;
+    stream.restored();
   };
   canvas.addEventListener("webglcontextlost", onLost);
   canvas.addEventListener("webglcontextrestored", onRestored);
@@ -891,6 +929,7 @@ export async function createChortenScene(
       // page always gives the same lights, however it was reached (a jump,
       // a refresh, a hash link). The camera's follow, below, is the one
       // easing after the scroll's own.
+      stream.fades();
       const gather = s.gather;
       const descend = s.descend;
       shared.uTime.value = s.time;
@@ -923,13 +962,17 @@ export async function createChortenScene(
       // (Once the camera is up and away from the next sites: rising as it
       // leaves, the nearest build up right by the lens.)
       const rise = THREE.MathUtils.smoothstep(s.many, 0.25, 0.75);
-      for (const r of rows) r.mesh.visible = rise > 0;
-      nearMat.userData.build.value = rise;
-      stupaMat.userData.build.value = rise;
+      if (stoneUp) {
+        for (const r of stoneUp.rows) r.mesh.visible = rise > 0;
+        stoneUp.nearMat.userData.build.value = rise;
+        stoneUp.stupaMat.userData.build.value = rise;
+      }
+      // (How far the chortens have come in: 1 but while they fade in, or till they come.)
+      const stood = stoneUp ? stoneUp.uIn.value : 0;
       // 108.bt draws its chortens 1.45 times larger at the valley view; so do
       // these and the crowd's, so the one keeps its place among the others.
       const grow = 1 + 0.45 * s.many;
-      placeRow(CHORTEN_H * grow);
+      stoneUp?.placeRow(CHORTEN_H * grow);
       crowdMat.uniforms.uGrow.value = grow;
       // The lamps burn through the night and the raising, dimming at first light.
       const lamps = a * (1 - THREE.MathUtils.smoothstep(s.daylight, 0.3, 0.9));
@@ -956,7 +999,7 @@ export async function createChortenScene(
       keyLight.intensity = (1.4 + 1.4 * s.daylight) * (1 - 0.45 * noonK);
       // (The chortens' shadows: soft by the moon, firmer in the noon sun.)
       chShadowU.uChAmt.value =
-        night.uShow.value * THREE.MathUtils.lerp(0.4, 0.62, noonK);
+        night.uShow.value * THREE.MathUtils.lerp(0.4, 0.62, noonK) * stood;
       keyLight.target.position.copy(eye);
       keyLight.position
         .copy(eye)
@@ -970,10 +1013,11 @@ export async function createChortenScene(
       // (Less of the sky's fill by day: the sides away from the sun in shade,
       // as the shadows say they are.)
       fillLight.intensity = 0.8 * (1 - 0.4 * noonK);
-      stupaMat.envMapIntensity =
-        nearMat.envMapIntensity =
-        heroMat.envMapIntensity =
-          0.5 + 0.3 * s.daylight;
+      if (stoneUp)
+        stoneUp.stupaMat.envMapIntensity =
+          stoneUp.nearMat.envMapIntensity =
+          stoneUp.heroMat.envMapIntensity =
+            0.5 + 0.3 * s.daylight;
       // The beams go out as the lights begin to wind into the chorten (the
       // first reaching the foundation), and stay out: the lamps themselves
       // still burn, but the light is the chorten's now.
@@ -1011,9 +1055,10 @@ export async function createChortenScene(
       if (s.daylight > 0.6) for (const m of fixtureParts) m.count = 4;
       lensMat.color.copy(lensCol).multiplyScalar(0.15 + 0.85 * lamps);
       lightsMat.uniforms.uPulse.value = s.pulse * 0.5;
-      // The lights go as the 108 stand: each chorten is stone now.
+      // The lights go as the 108 stand: each chorten is stone now. (Not before the stone
+      // has come: till then they stand for it.)
       crowdMat.uniforms.uAlpha.value =
-        a * (1 - THREE.MathUtils.smoothstep(s.stone, 0.3, 1));
+        a * (1 - THREE.MathUtils.smoothstep(s.stone, 0.3, 1) * stood);
       seatedMat.uniforms.uAlpha.value = crowdMat.uniforms.uAlpha.value;
       // The fireflies only while the gathering waits in the dark.
       flies.fly.uniforms.uAlpha.value =
@@ -1055,14 +1100,16 @@ export async function createChortenScene(
       // Lights only through the raising and while they are found; the stone
       // stands only for the 108, the lights going as it does.
       const stone = s.stone;
-      hero1.visible = stone > 0;
-      if (hero1.visible) {
-        heroMat.userData.build.value = 0.35 * stone;
-        hero1.setMatrixAt(
-          0,
-          chortenAt(foot, CHORTEN_H * grow * 0.96, rotY, m4),
-        );
-        hero1.instanceMatrix.needsUpdate = true;
+      if (stoneUp) {
+        stoneUp.hero1.visible = stone > 0;
+        if (stoneUp.hero1.visible) {
+          stoneUp.heroMat.userData.build.value = 0.35 * stone;
+          stoneUp.hero1.setMatrixAt(
+            0,
+            stoneUp.chortenAt(foot, CHORTEN_H * grow * 0.96, rotY, m4),
+          );
+          stoneUp.hero1.instanceMatrix.needsUpdate = true;
+        }
       }
 
       // Eased toward where the story wants it; cut there under reduced motion.
@@ -1347,6 +1394,7 @@ export async function createChortenScene(
         warmed = true;
         warm.start();
       }
+      stream.frame(s.ahead);
       if (measure) {
         const r = renderer.info.render;
         (window as unknown as { __grScene?: object }).__grScene = { scene, camera, THREE, composer, renderer };
@@ -1411,8 +1459,10 @@ export async function createChortenScene(
       window.removeEventListener("touchstart", onTouchStart);
       window.removeEventListener("touchmove", onTouchMove);
       warm.stop();
+      // (The decoders once the files still on their way are in: let go sooner, the next
+      // file to come would start them again.)
+      void stream.stop().then(() => loaders.dispose());
       release();
-      loaders.dispose();
       renderer.dispose();
       // The context itself, now, not whenever it is collected: a return to
       // the page makes one new context, not one more.
@@ -1421,7 +1471,8 @@ export async function createChortenScene(
       if (left === 0 && !renderer.getContext().isContextLost()) renderer.forceContextLoss();
       if (process.env.NODE_ENV !== "production") {
         delete (window as unknown as { __grScene?: object }).__grScene;
-        delete (window as unknown as { __grWarm?: object }).__grWarm;
+        const w = window as unknown as Partial<typeof hooks>;
+        if (w.__grAll === hooks.__grAll) Object.assign(w, hooksBefore);
       }
     },
   };

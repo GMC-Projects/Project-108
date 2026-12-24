@@ -88,6 +88,13 @@ vec3 pushBend(vec3 w, vec3 root, float t) {
   return w;
 }`;
 
+/* A streamed part coming in (uIn 0..1, core/stream.ts): drawn in a growing share of its
+   pixels, scattered, till it is whole. At 1, always but for that moment, it does nothing. */
+export const ARRIVE = /* glsl */ `
+uniform float uIn;
+bool notYet() { return uIn < 1.0 && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) >= uIn; }
+`;
+
 /* Dots are sized in world units: px = size * uScale / depth, uScale being the
    drawing buffer's height. */
 export const DOT = /* glsl */ `

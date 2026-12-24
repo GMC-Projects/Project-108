@@ -1,21 +1,19 @@
-/* The crowd's places: the eight gatherings, the figure's geometry (in full and
-   simplified), the seats and those come late, the trees and bushes cleared from among
+/* The crowd's places: the eight gatherings, the seats and those come late, the trees and bushes cleared from among
    them, and the one person the camera comes to. Moved verbatim from chortenScene.ts.
    Draws the people's dice (rnd), after the lamps and before the lights' places. */
 import * as THREE from "three";
-import { type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bedEdge, groundAt } from "../valley/site";
 import { stoneWest } from "../valley/river";
 import type { CrowdMap } from "../world/types";
 
+/* Where the orb sits in the figure (figure.glb's own node, "orb", metres): every light's
+   place comes from it, before the figures themselves have come (core/waves.ts). If the
+   figure is made again (scripts/figure), take it from there. */
+const ORB = new THREE.Vector3(-3.64335355698131e-05, 0.45265069603919983, 0.39338812232017517);
+
 export function seatCrowd({
   rnd,
   foot,
-  geometries,
-  figGltf,
-  figFarGltf,
-  figDistantGltf,
   N,
   crowdMap,
   plantAt,
@@ -24,10 +22,6 @@ export function seatCrowd({
 }: {
   rnd: () => number;
   foot: THREE.Vector3;
-  geometries: THREE.BufferGeometry[];
-  figGltf: GLTF;
-  figFarGltf: GLTF;
-  figDistantGltf: GLTF;
   N: number;
   crowdMap: CrowdMap;
   plantAt: Float32Array | null;
@@ -101,63 +95,6 @@ export function seatCrowd({
       lobes: [rnd() * 6.28, rnd() * 6.28, 0.18 + rnd() * 0.22],
     };
   });
-  // The figure: its parts merged into one geometry, each marked by part.
-  const PART: Record<string, number> = {
-    robe: 0,
-    skin: 1,
-    cuff: 2,
-    hair: 3,
-    grey: 4,
-    sock: 5,
-    kera: 6,
-    orb: 7,
-    fold: 8,
-  };
-  const figureGeo = (src: GLTF) => {
-    const figParts: THREE.BufferGeometry[] = [];
-    src.scene.updateMatrixWorld(true);
-    src.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
-      const n = g.getAttribute("position").count;
-      // How much of the skin is hair (painted on the scalp, in the red of the
-      // second colour set: Blender's exporter writes a blank one first).
-      const colour = g.getAttribute("color_1") ?? g.getAttribute("color");
-      const hair = new Float32Array(n);
-      // ...and in its green, the cloth's own shade: the crease under the
-      // pouch, the line along the front's overlap.
-      const fold = new Float32Array(n);
-      if (colour)
-        for (let i = 0; i < n; i++) {
-          hair[i] = colour.getX(i);
-          fold[i] = colour.getY(i);
-        }
-      for (const k of Object.keys(g.attributes))
-        if (k !== "position" && k !== "normal") g.deleteAttribute(k);
-      g.setAttribute("aHair", new THREE.BufferAttribute(hair, 1));
-      g.setAttribute("aFold", new THREE.BufferAttribute(fold, 1));
-      const part = PART[(m.material as THREE.Material).name] ?? 0;
-      g.setAttribute(
-        "aPart",
-        new THREE.BufferAttribute(new Float32Array(n).fill(part), 1),
-      );
-      figParts.push(g.index ? g.toNonIndexed() : g);
-    });
-    const merged = mergeGeometries(figParts)!;
-    for (const g of figParts) g.dispose();
-    geometries.push(merged);
-    return merged;
-  };
-  // One person, in full and simplified; each seat their own colours and
-  // turn, and some grey-haired.
-  const figGeo = figureGeo(figGltf);
-  const figGeoFar = figureGeo(figFarGltf);
-  const figGeoDistant = figureGeo(figDistantGltf);
-  const orbLocal = figGltf.scene
-    .getObjectByName("orb")!
-    .getWorldPosition(new THREE.Vector3());
-
   // The seats: in each gathering, rows across the bank, bowed a little toward
   // the river, with an aisle about every ninth seat, rounded off at the ends.
   type Seat = { x: number; y: number; z: number; yaw: number; group: number };
@@ -339,6 +276,7 @@ export function seatCrowd({
     }
     plantSize.needsUpdate = true;
   }
+  const orbLocal = ORB.clone();
   const tmpV = new THREE.Vector3();
   const handAt = (st: Seat, out: THREE.Vector3) =>
     out
@@ -364,5 +302,5 @@ export function seatCrowd({
   // on that.)
   one.yaw = Math.PI + THREE.MathUtils.clamp(one.yaw - Math.PI, -0.2, 0.2);
   const oneOrb = handAt(one, new THREE.Vector3());
-  return { PERSON, figGeo, figGeoFar, figGeoDistant, orbLocal, seats, tmpV, handAt, hero, g0, one, oneOrb };
+  return { PERSON, orbLocal, seats, tmpV, handAt, hero, g0, one, oneOrb };
 }

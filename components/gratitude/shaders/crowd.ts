@@ -1,7 +1,7 @@
 /* The crowd and its lights: flecks and fireflies, work-lights, the seated people, the orbs and their journey, the far silhouettes.
    Moved verbatim from chortenScene.ts; joined there into the scene's materials. */
 
-import { DOT, SOLO, LIT } from "./shared";
+import { DOT, SOLO, LIT, ARRIVE } from "./shared";
 import { JOINF, FL, PAN } from "../lights/timing";
 
 /* Small flowers in that grass: specks of gold, dim under the moon; and a few
@@ -138,6 +138,7 @@ void main() {
 export const FIG_FRAG = /* glsl */ `
 precision highp float;
 ${LIT}
+${ARRIVE}
 uniform vec3 uOrbAt, uOrbCol;
 uniform float uOrbOn;
 varying float vHeld;
@@ -153,6 +154,7 @@ varying float vGrey;
 varying vec3 vWorld;
 varying float vFold;
 void main() {
+  if (notYet()) discard;
   // The gho's weave: fine stripes running down it, two shades of the
   // person's colour with a gold thread every few, as the night's ghos were.
   float a = atan(vLocal.x, vLocal.z) * 9.55;

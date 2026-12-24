@@ -13,7 +13,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPage, goTo, wait } from "../parts/common.mjs";
-import { parseArgs, needUrl, outDir } from "../lib.mjs";
+import { parseArgs, needUrl, outDir, arrived } from "../lib.mjs";
 
 const { opts: o } = parseArgs();
 const url = needUrl(o);
@@ -25,6 +25,7 @@ await page.goto(url);
 await page.waitForFunction(() => window.__c && window.__c.frames.some((f) => Object.keys(f.parts).length > 3), null, { timeout: 240000 });
 const links = () => page.evaluate(() => window.__c.compiles.filter((x) => x.kind === "link").length);
 const frames = () => page.evaluate(() => window.__c.frames.length);
+await arrived(page); // (the waves, step 5a-2: every shader there is to warm)
 await goTo(page, "open", 0.3);
 await wait(5000);
 const loaded = await links();

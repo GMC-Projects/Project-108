@@ -18,6 +18,8 @@
      depth material in place of its own;
    - for what is drawn outside the scene (the chortens' shadows, the ripples, the
      lens's blur), each on its own.
+   A part that comes later (core/stream.ts) has the same done for it alone (jobsFor),
+   before it is put in the scene.
    Stopped when the page is left or the context lost; run again once it is back,
    since a lost context takes every shader and texture with it. */
 import * as THREE from "three";
@@ -60,18 +62,20 @@ export function createWarm({
     }
   };
 
-  /** The work, in parts small enough for an idle moment each. */
-  const jobs = () => {
+  /** The work, in parts small enough for an idle moment each: for `parts`, drawn in the
+      scene, `own`, each drawn by itself, and any textures besides. */
+  const jobsFor = (parts: THREE.Object3D[], own: THREE.Object3D[], textures: THREE.Texture[] = []) => {
     const list: (() => void)[] = [];
     // The scene, one of its parts at a time, with its lights (compile's third argument).
-    for (const part of [...scene.children]) list.push(() => intoTarget(() => renderer.compile(part, camera, scene)));
+    for (const part of parts) list.push(() => intoTarget(() => renderer.compile(part, camera, scene)));
     // The lens's depth: each object with the depth material, twenty at a time.
     const left = new Set<THREE.Object3D>();
     for (const o of notInDepth()) o.traverse((c) => left.add(c));
     const inDepth: Drawn[] = [];
-    scene.traverse((o) => {
-      if (drawable(o) && !left.has(o)) inDepth.push(o);
-    });
+    for (const part of parts)
+      part.traverse((o) => {
+        if (drawable(o) && !left.has(o)) inDepth.push(o);
+      });
     for (let i = 0; i < inDepth.length; i += 20) {
       const some = inDepth.slice(i, i + 20);
       list.push(() =>
@@ -93,18 +97,18 @@ export function createWarm({
       );
     }
     // What is drawn on its own.
-    for (const r of roots()) list.push(() => intoTarget(() => renderer.compile(r, camera)));
+    for (const r of own) list.push(() => intoTarget(() => renderer.compile(r, camera)));
     // Then every texture not yet on the GPU, one at a time (render targets aside:
     // they are drawn, not uploaded).
     list.push(() => {
-      const seen = new Set<THREE.Texture>();
+      const seen = new Set<THREE.Texture>(textures);
       const isTex = (v: unknown): v is THREE.Texture => !!(v as THREE.Texture | null)?.isTexture;
       const add = (m: THREE.Material) => {
         for (const v of Object.values(m)) if (isTex(v)) seen.add(v);
         for (const u of Object.values((m as THREE.ShaderMaterial).uniforms ?? {}))
           for (const v of ([] as unknown[]).concat(u?.value)) if (isTex(v)) seen.add(v);
       };
-      for (const root of [scene, ...roots()])
+      for (const root of [...parts, ...own])
         root.traverse((o) => {
           for (const m of ([] as THREE.Material[]).concat((o as THREE.Mesh).material ?? [])) add(m);
         });
@@ -116,6 +120,7 @@ export function createWarm({
     });
     return list;
   };
+  const jobs = () => jobsFor([...scene.children], roots());
 
   const idle = (f: (d?: IdleDeadline) => void) =>
     typeof requestIdleCallback === "function" ? requestIdleCallback(f, { timeout: 250 }) : setTimeout(f, 16);
@@ -143,6 +148,17 @@ export function createWarm({
     },
     stop() {
       ++run;
+    },
+    jobsFor,
+    /** Are these objects' shaders built (the driver's threads done with them)? */
+    compiled(objects: THREE.Object3D[]) {
+      type Programs = { programs?: Map<string, { isReady(): boolean }> };
+      const mats = new Set<THREE.Material>([depth]);
+      for (const root of objects)
+        root.traverse((o) => {
+          for (const m of ([] as THREE.Material[]).concat((o as THREE.Mesh).material ?? [])) mats.add(m);
+        });
+      return [...mats].every((m) => [...((renderer.properties.get(m) as Programs).programs?.values() ?? [])].every((p) => p.isReady()));
     },
   };
 }

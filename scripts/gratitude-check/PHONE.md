@@ -95,3 +95,7 @@ Chromium's phone emulation has no sliding browser bars (100svh, 100lvh and the w
 | 3 | After a context loss, the first frame back re-uploads every texture (about 360 MB on a desktop, less on a phone): note any long freeze on that frame. | | |
 | 5a-1 | The opening stays smooth while the warm-up runs after the first frame: with the inspector's timeline running from load, no frame over 50 ms in the first 5 s. | | |
 | 5a-1 | The first visit to the close shot (close 0): note the lens's first frame (about 50 ms in the headless cold runs, Metal building its draw state; left for 5b's loader). | | |
+| 5a-2 | First visit on mobile data, scrolled at once at a reading pace: the people are there as the camera comes down to them (TIMELINE); nothing pops in, no part is half drawn. | | |
+| 5a-2 | First visit, flung straight to the end (or a `#light-12` link opened cold): the page goes there at once; the lights stand for the chorten until its stone fades in, within a few seconds. | | |
+| 5a-2 | While the parts arrive (the first 10 s after the opening shows) the scroll stays smooth: with the inspector's timeline running, no frame over 50 ms. The marks `gr:people:in`, `gr:ground:in`, `gr:mandala:in`, `gr:chortens:in` say when each came. | | |
+| 5a-2 | Aeroplane mode on just after the opening shows, then scroll to the end: no error words, the lights and valley as they are, the missing parts simply absent. | | |

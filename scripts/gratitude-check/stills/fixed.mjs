@@ -36,6 +36,7 @@
 // --hide lights: the lights too (every Points whose material has uGather: the crowd's lights
 // and their trails), for stills/diff.py --lights, which then tells the pixels the lights
 // touch from the rest (step 4a).
+// Every streamed part is brought in first (step 5a-2); --all 0 leaves them out.
 // --warm 1: after the first frame of the first shot (and of each return visit), the page's
 // whole warm-up at once (window.__grWarm, step 5a-1: every shader compiled and texture
 // uploaded ahead), which the held clock otherwise never gives an idle moment to run; then
@@ -84,6 +85,15 @@ await page.goto(url);
 // (Polled on an interval: the default polls on requestAnimationFrame, which the paused clock holds.)
 await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
 await page.waitForTimeout(Number(opts.wait ?? 12000));
+
+/* Every streamed part in and shown (window.__grAll, step 5a-2), so the pictures are of the
+   whole scene: the held clock gives the page no idle moment to bring them in itself. A page
+   without the hook (before 5a-2) has everything from the start. */
+const all = async () => {
+  const said = await page.evaluate(() => (window.__grAll ? window.__grAll().then((left) => (left.length ? `in, but for ${left.join(", ")}` : "all in")) : "no hook, nothing streamed"));
+  console.log(`streamed parts (__grAll): ${said}`);
+};
+if (opts.all !== "0") await all();
 
 let warmSaid = false;
 const shoot = async (prefix) => {
@@ -137,7 +147,7 @@ await shoot("");
 const returns = Number(opts.returns ?? 0);
 for (let r = 1; r <= returns; r++) {
   // (The old scene's hooks would otherwise still answer until the new one sets its own.)
-  await page.evaluate(() => { delete window.__grFrame; delete window.__grLeavesHidden; delete window.__grWarmed; });
+  await page.evaluate(() => { delete window.__grFrame; delete window.__grAll; delete window.__grLeavesHidden; delete window.__grWarmed; });
   warmSaid = false;
   const link = await page.$("a.home-link, a[href='/']");
   if (!link) throw new Error("no home link");
@@ -150,6 +160,7 @@ for (let r = 1; r <= returns; r++) {
   await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
   console.log(`return ${r}: back at ${await page.evaluate(() => location.pathname)}`);
   await page.waitForTimeout(Number(opts.wait ?? 12000));
+  if (opts.all !== "0") await all();
 }
 if (returns) await shoot(`return${returns}-`);
 await browser.close();

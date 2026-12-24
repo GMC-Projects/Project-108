@@ -233,6 +233,9 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
     return clamp(f / Math.max(1 / len, to));
   };
 
+  /** How many screens from the reader's place to chapter k's start (or its end). */
+  const ahead = (k: Chapter, end = false) => (geo[k].top + (end ? geo[k].h : 0) - place) / scr;
+
   /** The story at scroll position y: chapter progress, the copy's opacity
       (painted here), and the scene's state. Call sync() first in a frame,
       so a changed window is caught before the scroll is read. */
@@ -307,6 +310,7 @@ export function createStageController(root: HTMLElement, recordId = "gr-record")
       daylight: ease(clamp((p.many - 0.4) / 0.45)),
       fade: 1 - clamp((f + scr * 0.6 - record) / (scr * 0.6)),
       cut,
+      ahead,
     };
   };
 
