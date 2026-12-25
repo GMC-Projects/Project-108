@@ -13,8 +13,12 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      // Every path but the files under public/gratitude/: nothing is kept, so nobody sees a stale
+      // page after a deploy. They are left out here rather than overridden below, because a later
+      // rule replaces only the headers it names, and Pragma and Expires would stay. (The dot in
+      // "gratitude/." keeps the bare address /gratitude/, a redirect, in this rule.)
       {
-        source: "/(.*)",
+        source: "/((?!gratitude/.).*)",
         headers: [
           {
             key: "Cache-Control",
@@ -23,6 +27,13 @@ const nextConfig: NextConfig = {
           { key: "Pragma", value: "no-cache" },
           { key: "Expires", value: "0" },
         ],
+      },
+      // The scene's files (step 5c): the browser keeps them, but asks before each use, so a deploy
+      // is seen at once and an unchanged file costs a 304. No max-age: their names have no hashes.
+      // (+, not *: * would also match the page, /gratitude.)
+      {
+        source: "/gratitude/:path+",
+        headers: [{ key: "Cache-Control", value: "public, no-cache" }],
       },
     ];
   },

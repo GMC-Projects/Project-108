@@ -16,14 +16,18 @@
 // loss:    Fast 4G. The context lost and restored while the waves are coming (at --after ms from
 //          the first frame, default 1200), then: is every part in, and was any file fetched twice?
 // return:  leaves by the Home link and comes back: what the return visit asked the network for,
-//          and how many bytes of files came (a file the server only confirmed unchanged is 0).
+//          how many bytes of files came, and how many the server only confirmed unchanged (304s,
+//          counted as they came over the wire: step 5c). --walk 1 reads the 12 points through
+//          first. --fresh 1: not Back, but the browser closed and the page opened anew in the same
+//          profile. --touch FILE[,FILE]: a byte added to each between the visits, as a deploy
+//          would change them (a scratch clone's files only: refused inside this repo).
 // workers: what each decoder worker holds while it lives (its WebAssembly memory and JS heap).
 import { chromium, devices } from "playwright";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, sep } from "node:path";
 import sharp from "sharp";
-import { parseArgs, needUrl, outDir, needMainsPower, GPU, POINTS, slug, wait, arrived, waveMarks } from "../lib.mjs";
+import { ROOT, parseArgs, needUrl, outDir, needMainsPower, GPU, POINTS, slug, wait, arrived, waveMarks } from "../lib.mjs";
 
 const { opts: o } = parseArgs();
 const url = needUrl(o);
@@ -32,6 +36,8 @@ const out = outDir(o, `waves-${mode}`);
 const phone = mode === "walk" || !!o.device;
 const dev = o.device ?? "iPhone 15";
 const held = (o.hold ?? "").split(",").filter(Boolean);
+const touch = (o.touch ?? "").split(",").filter(Boolean).map((f) => realpathSync(f));
+if (touch.some((f) => f.startsWith(realpathSync(ROOT) + sep))) { console.error("--touch changes the file: pass one in a scratch clone, not in this repo."); process.exit(2); }
 const CHAPTERS = ["open", "timeline", "close", "raise", "noon", "lights", "explore", "many"];
 
 const ctxOpts = phone ? { ...devices[dev] } : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
@@ -39,21 +45,22 @@ delete ctxOpts.defaultBrowserType;
 // (return: a profile on disk, as a visitor's: a private window's cache is small, and in memory.)
 const profile = mode === "return" ? mkdtempSync(join(tmpdir(), "waves-")) : null;
 const browser = profile ? null : await chromium.launch({ args: GPU });
-const context = profile ? await chromium.launchPersistentContext(profile, { args: GPU, ...ctxOpts }) : await browser.newContext(ctxOpts);
-const page = await context.newPage();
+let context = profile ? await chromium.launchPersistentContext(profile, { args: GPU, ...ctxOpts }) : await browser.newContext(ctxOpts);
+let page = await context.newPage();
 const msgs = [];
 page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") msgs.push(`[${m.type()}] ${m.text()}`); });
 page.on("pageerror", (e) => msgs.push(`[pageerror] ${e.message}`));
 const got = new Map();
 page.on("request", (r) => { const n = new URL(r.url()).pathname; if (n.includes("/gratitude/") || n.endsWith("Mandala.webp")) got.set(n, (got.get(n) ?? 0) + 1); });
-await page.addInitScript(() => {
+const INIT = () => {
   try { localStorage.setItem("p108_cookie_consent", "denied"); } catch {}
   // The first scene frame: the first frame with more than three draws into WebGL.
   window.__first = 0;
   let n = 0;
   const P = WebGL2RenderingContext.prototype;
   for (const k of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) { const f = P[k]; P[k] = function (...a) { if (++n === 40 && !window.__first) window.__first = performance.now(); return f.apply(this, a); }; }
-});
+};
+await page.addInitScript(INIT);
 if (mode === "workers")
   await page.addInitScript(() => {
     const W = window.Worker;
@@ -68,8 +75,26 @@ if (mode === "workers")
       }
     };
   });
-const cdp = await context.newCDPSession(page);
+let cdp = await context.newCDPSession(page);
 await cdp.send("Network.enable");
+/** (return) Every scene file's answer from now on, as it came over the wire: Chrome shows the
+    page a 304 as the kept file's own 200, so the status is taken from the raw headers. */
+function listen() {
+  const files = new Map(), raw = new Map();
+  const v = { pageBytes: 0 };
+  cdp.on("Network.responseReceivedExtraInfo", (e) => raw.set(e.requestId, e.statusCode));
+  cdp.on("Network.responseReceived", (e) => { if (/\/gratitude\/|Mandala/.test(e.response.url)) files.set(e.requestId, { name: new URL(e.response.url).pathname, cache: e.response.fromDiskCache || e.response.fromPrefetchCache, length: Number(e.response.headers["Content-Length"] ?? e.response.headers["content-length"] ?? 0) }); });
+  cdp.on("Network.loadingFinished", (e) => { const f = files.get(e.requestId); if (f) f.wire = e.encodedDataLength; else v.pageBytes += e.encodedDataLength; });
+  v.sum = () => {
+    const all = [...files].map(([id, f]) => ({ ...f, status: raw.get(id) ?? "no request", wire: f.wire ?? 0 }));
+    const fetched = all.filter((f) => f.status === 200 && f.wire > 0);
+    const how = {};
+    for (const f of all) how[f.status] = (how[f.status] ?? 0) + 1;
+    return { files: all.length, fetchedBytes: fetched.reduce((a, f) => a + f.wire, 0), confirmed304: how[304] ?? 0, wire304Bytes: all.filter((f) => f.status === 304).reduce((a, f) => a + f.wire, 0), pageBytes: v.pageBytes, how, fetched: fetched.map((f) => ({ name: f.name, wire: f.wire, length: f.length })) };
+  };
+  return v;
+}
+const visit1 = mode === "return" ? listen() : null;
 if (mode === "walk" || mode === "loss") {
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 60, downloadThroughput: 9e6 / 8, uploadThroughput: 1.5e6 / 8 });
@@ -171,23 +196,33 @@ if (mode === "return") {
   await wait(15000); // (every wave in; the same wait whatever the build)
   // (--walk 1: the 12 points read through first, as a visitor would.)
   if (o.walk === "1") for (const [c, p] of POINTS) { await go(c, p); await wait(1500); }
-  await (await page.$("a.home-link, a[href='/']")).click();
-  await page.waitForURL((u) => !u.pathname.includes("gratitude"));
-  await wait(Number(o.away ?? 2000));
-  // (--gc 1: memory cleared up while away, as a browser may at any time.)
-  if (o.gc === "1") await cdp.send("HeapProfiler.collectGarbage");
-  let n = 0, bytes = 0;
-  const names = [];
-  const asked = new Map();
-  cdp.on("Network.responseReceived", (e) => { if (/\/gratitude\/|Mandala/.test(e.response.url)) asked.set(e.requestId, e.response); });
-  cdp.on("Network.loadingFinished", (e) => { const r = asked.get(e.requestId); if (!r) return; n++; if (!r.fromDiskCache && !r.fromPrefetchCache && e.encodedDataLength > 2000) { bytes += e.encodedDataLength; names.push(r.url); } });
-  const how = {};
-  cdp.on("Network.responseReceived", (e) => { if (/\/gratitude\/|Mandala/.test(e.response.url)) { const k = `${e.response.status} ${e.type}${e.response.fromDiskCache ? " cache" : ""}`; how[k] = (how[k] ?? 0) + 1; } });
-  await page.evaluate(() => { performance.clearMarks(); window.__first = 0; });
-  await page.goBack();
+  const first = { ...visit1.sum(), firstSceneFrameMs: Math.round(await page.evaluate(() => window.__first)) };
+  if (o.fresh === "1") {
+    await context.close(); // (everything kept is written to the profile as it closes)
+    context = await chromium.launchPersistentContext(profile, { args: GPU, ...ctxOpts });
+    page = await context.newPage();
+    await page.addInitScript(INIT);
+    cdp = await context.newCDPSession(page);
+    await cdp.send("Network.enable");
+  } else {
+    await (await page.$("a.home-link, a[href='/']")).click();
+    await page.waitForURL((u) => !u.pathname.includes("gratitude"));
+    await wait(Number(o.away ?? 2000));
+    // (--gc 1: memory cleared up while away, as a browser may at any time.)
+    if (o.gc === "1") await cdp.send("HeapProfiler.collectGarbage");
+    await page.evaluate(() => { performance.clearMarks(); window.__first = 0; });
+  }
+  for (const f of touch) appendFileSync(f, "\0");
+  const visit2 = listen();
+  if (o.fresh === "1") await page.goto(url, { waitUntil: "commit" });
+  else await page.goBack();
   await wait(12000);
-  Object.assign(res, { files: n, fetchedBytes: bytes, names, how, allIn: !!(await waveMarks(page)).all });
-  console.log(`return visit: ${n} scene files asked for, ${bytes} bytes fetched again; answers ${JSON.stringify(how)}; pictures: ${names.filter((u) => /webp|jpg/.test(u)).map((u) => u.split("/").pop()).join(" ")}; all in again: ${res.allIn}`);
+  const again = { ...visit2.sum(), firstSceneFrameMs: Math.round(await page.evaluate(() => window.__first)), allIn: !!(await waveMarks(page)).all };
+  Object.assign(res, { fresh: o.fresh === "1", walked: o.walk === "1", touched: touch.map((f) => ({ file: basename(f), bytesNow: statSync(f).size })), first, again });
+  console.log(`first visit: ${first.files} scene files, ${first.fetchedBytes} bytes, first scene frame ${first.firstSceneFrameMs} ms`);
+  console.log(`${res.fresh ? "fresh" : "return"} visit: ${again.files} scene files asked for, ${again.fetchedBytes} bytes fetched again, ${again.confirmed304} answered 304 (${again.wire304Bytes} bytes of headers); answers ${JSON.stringify(again.how)}; the page itself ${again.pageBytes} bytes; all in again: ${again.allIn}`);
+  for (const f of again.fetched) console.log(`  fetched ${f.name} ${f.wire} (length ${f.length})`);
+  if (touch.length) console.log(`touched: ${JSON.stringify(res.touched)}`);
 }
 
 if (mode === "workers") {

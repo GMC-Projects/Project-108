@@ -99,3 +99,5 @@ Chromium's phone emulation has no sliding browser bars (100svh, 100lvh and the w
 | 5a-2 | First visit, flung straight to the end (or a `#light-12` link opened cold): the page goes there at once; the lights stand for the chorten until its stone fades in, within a few seconds. | | |
 | 5a-2 | While the parts arrive (the first 10 s after the opening shows) the scroll stays smooth: with the inspector's timeline running, no frame over 50 ms. The marks `gr:people:in`, `gr:ground:in`, `gr:mandala:in`, `gr:chortens:in` say when each came. | | |
 | 5a-2 | Aeroplane mode on just after the opening shows, then scroll to the end: no error words, the lights and valley as they are, the missing parts simply absent. | | |
+| 5c | Second visit: read the story through, close the tab, open the page again with the inspector's Network list showing (its "disable cache" off): the files under `/gratitude/` come back as 304 or from the cache, about 0.4 MB of scene files in all, and the valley shows sooner than the first time. | | |
+| 5c | The same after a deploy that changed one of those files: the new one is seen at once, with no reload by hand. | | |
