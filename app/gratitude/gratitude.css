@@ -14,6 +14,170 @@
   color: var(--gold-bright);
 }
 
+/* ─── The loader (components/gratitude/Loader.tsx, run by gate.ts) ───
+   In the first HTML, and moving by CSS alone. Over everything, the cookie notice too. Everything that moves is a transform or an opacity, so it goes on
+   while the page's own code is busy. */
+.gr-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
+  z-index: 10000;
+  display: flex;
+  background: var(--maroon);
+  /* (Should its script never run at all, it goes by itself.) */
+  animation: gr-loader-goes 1.2s ease-in-out 14s forwards;
+}
+.gr-loader[hidden] {
+  display: none;
+}
+.gr-loader.is-held,
+.gr-loader.is-leaving {
+  animation: none;
+}
+@keyframes gr-loader-goes {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+/* The words and the line, in the middle of the screen as it is with a phone's bars shown. */
+.gr-loader {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.9rem;
+  padding: 0 1.5rem calc(100lvh - 100svh);
+}
+.gr-loader__words {
+  margin: 0; /* (its face and weight: page.tsx) */
+  font-size: clamp(1.15rem, 5.4vw, 2rem);
+  line-height: 1.2;
+  font-feature-settings: "onum";
+  color: var(--cream);
+  white-space: nowrap;
+  animation: gr-loader-in 1.6s ease-out both;
+}
+.gr-loader__line {
+  position: relative;
+  width: min(56vw, 15rem);
+  height: 1px;
+  background: var(--gold-faint);
+  animation: gr-loader-in 1.6s ease-out both;
+}
+.gr-loader__fill,
+.gr-loader__tip {
+  position: absolute;
+  inset: 0;
+}
+.gr-loader__fill {
+  background: var(--gold);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+/* The light at the line's end: slow, so that something moves between two files too. */
+.gr-loader__tip i {
+  position: absolute;
+  left: -2.5px;
+  top: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold-warm);
+  animation: gr-loader-light 2.4s ease-in-out infinite alternate;
+}
+@keyframes gr-loader-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes gr-loader-light {
+  from {
+    opacity: 0.5;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.5);
+  }
+}
+/* A return visit, its files all in the browser's cache: only the ground. */
+.gr-loader.is-again > * {
+  display: none;
+}
+/* The hand-off: the words go first, then the maroon gives way to the night drawn under it. */
+.gr-loader.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease-in-out;
+}
+.gr-loader.is-leaving > * {
+  opacity: 0;
+  animation: none;
+  transition: opacity 0.4s ease-out;
+}
+/* Behind it, the page holds still (gate.ts stops the wheel, fingers and keys). The gutter
+   keeps the page's width, so nothing is resized as the scrollbar comes back. */
+html:has(.gr-loader.is-held) {
+  scrollbar-gutter: stable;
+}
+/* (On the body, not the html: with both set, the body would scroll by itself, and the sticky
+   screens in it come loose.) */
+body:has(.gr-loader.is-held) {
+  overflow: hidden;
+}
+/* The cookie notice waits under the loader (inert: gate.ts) and comes up with the night. Drawn
+   there from the start, not shown after: a first visit's browser takes 0.4 s to draw it for the
+   first time, and that fell just after the opening. And without its blur of what is behind,
+   which does not show through a ground 97% solid, and is only made when it is first seen. */
+body:has(.gr-loader) .cookie-banner {
+  backdrop-filter: none;
+}
+/* (Given focus at the hand-off, for the next Tab to start from: no ring round the page.) */
+.gr-page:focus {
+  outline: none;
+}
+/* The poster: over the canvas (after it in the page, at the same level), under the chapters. */
+.gr-poster {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
+  z-index: 0;
+  display: none;
+  pointer-events: none;
+}
+.gr-poster.is-on:not([hidden]) {
+  display: block;
+}
+.gr-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gr-poster.is-leaving {
+  opacity: 0;
+  transition: opacity 1.2s ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gr-loader__words {
+    animation: none;
+  }
+  .gr-loader__line {
+    display: none;
+  }
+  /* (A plain cross-fade is kept: scroll.css turns every transition off here.) */
+  .gr-loader.is-leaving,
+  .gr-poster.is-leaving {
+    transition: opacity 1.2s linear !important;
+  }
+}
+
 /* The canvas: as tall as the screen with a phone's bars slid away (100lvh,
    as 108bt's), so the picture runs on under the bars and never stops short
    of the screen's edge as they slide. The scene sets the same height in px

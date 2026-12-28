@@ -126,8 +126,9 @@ export function createWarm({
     typeof requestIdleCallback === "function" ? requestIdleCallback(f, { timeout: 250 }) : setTimeout(f, 16);
 
   return {
-    /** After the first frame: the whole warm-up, in idle moments. */
-    start() {
+    /** After the first frame: the whole warm-up, in idle moments. `then`: once all of it is
+        done (never, if it is stopped). */
+    start(then?: () => void) {
       const mine = ++run;
       const list = jobs();
       let i = 0;
@@ -137,6 +138,7 @@ export function createWarm({
         do list[i++]();
         while (i < list.length && d && !d.didTimeout && d.timeRemaining() > 8);
         if (i < list.length) idle(step);
+        else then?.();
       };
       idle(step);
     },

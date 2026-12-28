@@ -104,6 +104,19 @@ Negative savings are noise where the part is barely drawn. The frame interval du
 | INP (type in search, click, key) | 24 ms |
 | CLS | 0 |
 
+## Loader (`load/loader.mjs`, production, Fast 4G; step 5b, 25 December 2026)
+
+| | Desktop | iPhone 15, 4× CPU |
+|---|---|---|
+| Something moves (warm browser) | 0.23 s | 0.29 s |
+| First scene frame | 9.1 s | 9.0 s |
+| Loader starts to fade (1.2 s long) | 9.6 s | 10.2 s |
+| Longest frame in the 3.2 s after | 17 ms | 17 ms |
+| The same with every shader cold (`--cold 1`): fade starts, longest frame after | 11.7 s, 33 ms | 12.1 s, 33 ms |
+| Return visit: first scene frame, fade starts | 0.9 s, 1.2 s | 3.1 s, 4.1 s |
+| Return visit: frames over 50 ms after | none | 67 and 117 ms (the waves coming in from the cache; the same before 5b) |
+| Critical files listed, fetched | 21, 21 | 21, 21 |
+
 ## Scroll (`scroll/checks.mjs`, dev)
 
 | Check | Value |

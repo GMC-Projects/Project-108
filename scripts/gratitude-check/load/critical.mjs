@@ -12,7 +12,7 @@ import { chromium, devices } from "playwright";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
-import { parseArgs, needUrl, outDir, pointList, GPU, slug } from "../lib.mjs";
+import { parseArgs, needUrl, outDir, pointList, GPU, slug, noLoader } from "../lib.mjs";
 
 const { opts } = parseArgs();
 const url = needUrl(opts);
@@ -29,6 +29,7 @@ await page.addInitScript(() => { try { localStorage.setItem("p108_cookie_consent
 await page.clock.install({ time: new Date("2026-11-01T03:00:00Z") });
 await page.clock.pauseAt(new Date("2026-11-01T03:00:01Z"));
 await page.goto(url);
+await noLoader(page);
 await page.waitForFunction(() => typeof window.__grFrame === "function", null, { timeout: 60000, polling: 200 });
 await page.waitForTimeout(Number(opts.wait ?? 12000));
 await page.evaluate(() => window.__grAll?.()); // (every streamed part in, step 5a-2)

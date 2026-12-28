@@ -80,6 +80,8 @@ export type SceneState = {
 };
 
 export type ChortenScene = {
+  /** Resolves once the scene can be seen: its first frame drawn, and warmed (step 5b). */
+  opening: Promise<void>;
   frame(s: SceneState): void;
   resize(): void;
   select(n: number): void;
@@ -888,6 +890,27 @@ export async function createChortenScene(
   });
 
   let warmed = false;
+  /* The hand-off from the loader (step 5b): the scene can be seen once its first frame is
+     drawn and the warm-up after it done, all under the loader, so none of that work falls in
+     the fade; or OPEN_MS after that frame, if the warm-up is still going. With it, one frame
+     drawn through the lens, which draws nothing until the close shot: compiling its shaders
+     leaves the GPU's driver its draw state to make at its first use (about 50 ms). It
+     changes no picture: the next frame is drawn over it before the loader goes. */
+  const OPEN_MS = 1500;
+  let seen = false;
+  let open = () => {};
+  const opening = new Promise<void>((go) => {
+    open = () => {
+      seen = true;
+      go();
+    };
+  });
+  const primeLens = () => {
+    if (seen || bokeh.enabled) return;
+    bokeh.enabled = true;
+    composer.render(0);
+    bokeh.enabled = false;
+  };
   // (Development, for the stills check, whose held clock never gives the page an idle
   // moment: the warm-up, and every wave in, each at once; the second resolves when all are.)
   const hooks = {
@@ -917,6 +940,7 @@ export async function createChortenScene(
   canvas.addEventListener("webglcontextrestored", onRestored);
 
   return {
+    opening,
     resize,
     frame(s) {
       if (renderer.getContext().isContextLost()) return;
@@ -1392,7 +1416,11 @@ export async function createChortenScene(
       composer.render(s.dt);
       if (!warmed) {
         warmed = true;
-        warm.start();
+        warm.start(() => {
+          primeLens();
+          open();
+        });
+        if (!seen) setTimeout(open, OPEN_MS);
       }
       stream.frame(s.ahead);
       if (measure) {

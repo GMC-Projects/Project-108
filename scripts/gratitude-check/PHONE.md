@@ -101,3 +101,10 @@ Chromium's phone emulation has no sliding browser bars (100svh, 100lvh and the w
 | 5a-2 | Aeroplane mode on just after the opening shows, then scroll to the end: no error words, the lights and valley as they are, the missing parts simply absent. | | |
 | 5c | Second visit: read the story through, close the tab, open the page again with the inspector's Network list showing (its "disable cache" off): the files under `/gratitude/` come back as 304 or from the cache, about 0.4 MB of scene files in all, and the valley shows sooner than the first time. | | |
 | 5c | The same after a deploy that changed one of those files: the new one is seen at once, with no reload by hand. | | |
+| 5b | First visit on mobile data (Safari: a private tab): the maroon ground and the words are there within half a second, in Cormorant Garamond, not another face first; the light on the line moves at once and never stops for long, nor goes back. | | |
+| 5b | The hand-off on a real screen: maroon to night with no flash, no jump in the valley and no stutter; the address bar's strip and the bottom edge change with it, no band of another colour. | | |
+| 5b | While the loader shows: swipe up and down hard. Nothing scrolls, the bars do not slide, and the story is at its top after. | | |
+| 5b | Second visit (close the tab, open it again): no words and no line, only maroon, then the night. In Safari above all: Playwright's WebKit keeps no cache on disk, so whether Safari answers "is it cached?" (`only-if-cached`) could not be checked. If it does not, the words and line simply show again. | | |
+| 5b | On a slow line (Android DevTools: Slow 4G; iPhone: Developer > Network Link Conditioner, 3G): after 10 s the still of the valley, the page scrolls, and later the live scene takes its place without a jump. | | |
+| 5b | VoiceOver / TalkBack: "Preparing the night." is read while loading and "The night is ready." after; nothing of the page can be reached by swiping meanwhile. | | |
+| 5b | Reduced Motion on: the words, no line, a plain fade. | | |

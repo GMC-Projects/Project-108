@@ -80,6 +80,10 @@ export function needMainsPower(opts) {
   return power;
 }
 
+/** For the checks that hold the page's clock (stills/fixed, memory/loss): the loader (step 5b)
+    goes on a timer, which never comes, so it is taken off the picture. Nothing under it changes. */
+export const noLoader = (page) => page.addStyleTag({ content: ".gr-loader,.gr-poster{display:none!important}" });
+
 /** "open:0.5,raise:0.1" into [["open", 0.5], ["raise", 0.1]]; POINTS when empty. */
 export const pointList = (s) => (s ? s.split(",").map((x) => { const [c, p] = x.split(":"); return [c, +p]; }) : POINTS);
 

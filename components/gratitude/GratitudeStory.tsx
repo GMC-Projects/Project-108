@@ -259,8 +259,23 @@ export default function GratitudeStory({ contributors }: { contributors: Contrib
         if (disposed) return scene.dispose();
         sceneRef.current = scene;
         if (selectedRef.current) scene.select(selectedRef.current);
+        // To the loader (gate.ts): the scene can be seen, two frames on, so what is under
+        // the fade is a frame drawn at the page's own pace.
+        void scene.opening.then(() =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (!disposed) window.dispatchEvent(new Event("gr:opening"));
+            }),
+          ),
+        );
       })
-      .catch(() => setNoGl(true));
+      .catch(() => {
+        if (disposed) return;
+        // The poster in its place. The words only where they are true: a browser that
+        // cannot draw it, not a file that did not come.
+        window.dispatchEvent(new Event("gr:without"));
+        if (!document.createElement("canvas").getContext("webgl2")) setNoGl(true);
+      });
 
     // (The story's own layout is caught by stage.sync() in the frame loop.)
     const onResize = () => sceneRef.current?.resize();
